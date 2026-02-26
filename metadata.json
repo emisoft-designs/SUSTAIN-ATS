@@ -1,0 +1,5 @@
+{
+  "name": "SUSTAIN ATS",
+  "description": "Enterprise-grade Applicant Tracking System for STEM talent mobility between Africa and Europe.",
+  "requestFramePermissions": ["camera", "microphone"]
+}

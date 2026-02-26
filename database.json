@@ -1,0 +1,69 @@
+{
+  "jobs": [
+    {
+      "id": "1",
+      "title": "Senior Software Engineer",
+      "department": "Engineering",
+      "location": "Berlin, Germany",
+      "type": "Full-time",
+      "salary": "€70,000 - €90,000",
+      "status": "Active",
+      "postedDate": "2024-02-10",
+      "description": "We are looking for an experienced Software Engineer to join our core team. You will be responsible for building scalable web applications and mentoring junior developers.",
+      "requirements": "5+ years of experience with React and Node.js. Strong understanding of microservices architecture. Experience with AWS or similar cloud providers.",
+      "applicants": 12
+    },
+    {
+      "id": "2",
+      "title": "Product Manager",
+      "department": "Product",
+      "location": "Remote",
+      "type": "Full-time",
+      "salary": "€65,000 - €85,000",
+      "status": "Active",
+      "postedDate": "2024-02-15",
+      "description": "Join our product team to help define the future of our ATS platform. You will work closely with engineering and design to deliver high-impact features.",
+      "requirements": "3+ years of product management experience. Excellent communication skills. Data-driven mindset.",
+      "applicants": 8
+    },
+    {
+      "id": "3",
+      "title": "UX Designer",
+      "department": "Design",
+      "location": "Dublin, Ireland",
+      "type": "Contract",
+      "salary": "€50,000 - €70,000",
+      "status": "Paused",
+      "postedDate": "2024-01-20",
+      "description": "We need a creative UX Designer to help us improve the user experience of our candidate dashboard.",
+      "requirements": "Strong portfolio demonstrating UX/UI skills. Proficiency in Figma. Experience with user research.",
+      "applicants": 15
+    },
+    {
+      "id": "4",
+      "title": "Marketing Specialist",
+      "department": "Marketing",
+      "location": "Munich, Germany",
+      "type": "Full-time",
+      "salary": "€45,000 - €60,000",
+      "status": "Closed",
+      "postedDate": "2023-12-05",
+      "description": "Help us grow our brand and reach more customers through targeted marketing campaigns.",
+      "requirements": "2+ years of marketing experience. Knowledge of SEO and SEM. Creative thinking.",
+      "applicants": 20
+    },
+    {
+      "id": "5",
+      "title": "DevOps Engineer",
+      "department": "Engineering",
+      "location": "Remote",
+      "type": "Full-time",
+      "salary": "€75,000 - €100,000",
+      "status": "Draft",
+      "postedDate": "2024-02-20",
+      "description": "Help us automate our infrastructure and improve our CI/CD pipelines.",
+      "requirements": "Experience with Kubernetes and Terraform. Strong scripting skills. Knowledge of cloud security.",
+      "applicants": 0
+    }
+  ]
+}

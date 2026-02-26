@@ -1,0 +1,53 @@
+/* Custom Landing Page Styles */
+
+@import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@700;800&family=Source+Sans+Pro:wght@400;600&display=swap');
+
+.font-montserrat {
+  font-family: 'Montserrat', sans-serif;
+}
+
+.font-source-sans {
+  font-family: 'Source Sans Pro', sans-serif;
+}
+
+.gradient-sustain {
+  background-image: linear-gradient(to right, var(--sustain-primary), var(--sustain-secondary));
+}
+
+.gradient-sustain-blue-green {
+    background: linear-gradient(135deg, #00A8A8, #007EA7);
+}
+
+:root {
+  --sustain-primary: #00A8A8; /* Teal */
+  --sustain-secondary: #007EA7; /* Blue */
+  --sustain-accent: #FFC425; /* Yellow */
+}
+
+.text-sustain-primary { color: var(--sustain-primary); }
+.text-sustain-secondary { color: var(--sustain-secondary); }
+.text-sustain-accent { color: var(--sustain-accent); }
+
+.bg-sustain-primary { background-color: var(--sustain-primary); }
+.bg-sustain-secondary { background-color: var(--sustain-secondary); }
+.bg-sustain-accent { background-color: var(--sustain-accent); }
+
+.border-sustain-primary { border-color: var(--sustain-primary); }
+.border-sustain-secondary { border-color: var(--sustain-secondary); }
+.border-sustain-accent { border-color: var(--sustain-accent); }
+
+.bg-sustain-primary\/10 { background-color: rgba(0, 168, 168, 0.1); }
+.bg-sustain-secondary\/10 { background-color: rgba(0, 126, 167, 0.1); }
+.bg-sustain-accent\/10 { background-color: rgba(255, 196, 37, 0.1); }
+
+.bg-sustain-primary\/20 { background-color: rgba(0, 168, 168, 0.2); }
+.bg-sustain-secondary\/20 { background-color: rgba(0, 126, 167, 0.2); }
+.bg-sustain-accent\/20 { background-color: rgba(255, 196, 37, 0.2); }
+
+.border-sustain-primary\/20 { border-color: rgba(0, 168, 168, 0.2); }
+.border-sustain-primary\/50 { border-color: rgba(0, 168, 168, 0.5); }
+
+.hover\:bg-sustain-primary\/90:hover { background-color: rgba(0, 168, 168, 0.9); }
+.hover\:bg-sustain-primary\/10:hover { background-color: rgba(0, 168, 168, 0.1); }
+
+.shadow-sustain-primary\/30 { box-shadow: 0 10px 15px -3px rgba(0, 168, 168, 0.3), 0 4px 6px -2px rgba(0, 168, 168, 0.15); }
