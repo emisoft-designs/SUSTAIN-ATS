@@ -1,0 +1,125 @@
+"""
+apps/candidates/signals.py
+"""
+import logging
+
+from django.db.models.signals import post_save, post_delete
+from django.dispatch import receiver
+
+from .models import CandidateProfile, Education, WorkExperience
+
+logger = logging.getLogger('apps.candidates')
+
+
+# ─── Profile embedding ────────────────────────────────────────────────────────
+
+@receiver(post_save, sender=CandidateProfile)
+def trigger_candidate_embedding(sender, instance, created, **kwargs):
+    """Re-generate vector embedding whenever the profile is saved."""
+    try:
+        from apps.matching.tasks import generate_candidate_embedding
+        generate_candidate_embedding.delay(str(instance.id))
+        verb = 'New' if created else 'Updated'
+        logger.info(f"[Signal] {verb} CandidateProfile {instance.id} — embedding queued.")
+    except Exception as exc:
+        logger.error(
+            f"[Signal] Failed to queue embedding for CandidateProfile {instance.id}: {exc}"
+        )
+
+
+# ─── Helpers ──────────────────────────────────────────────────────────────────
+
+def _get_or_init_verification(user):
+    """Return the CandidateVerification for this user, creating it if absent."""
+    from .models import CandidateVerification
+    verification, created = CandidateVerification.objects.get_or_create(candidate=user)
+    if created:
+        logger.debug(f"[Signal] Created CandidateVerification for user {user.id}")
+    return verification
+
+
+def _hashes_differ(verification, profile, sub: str) -> bool:
+    """
+    Return True when the current profile data hash differs from the hash
+    stored in the verification record, meaning the cached check is stale.
+    """
+    from .models import CandidateVerification
+    if sub == 'education':
+        return (
+            CandidateVerification.compute_education_hash(profile)
+            != verification.education_data_hash
+        )
+    return (
+        CandidateVerification.compute_employment_hash(profile)
+        != verification.employment_data_hash
+    )
+
+
+# ─── Education signals ────────────────────────────────────────────────────────
+
+@receiver(post_save, sender=Education)
+def on_education_saved(sender, instance, created, **kwargs):
+    """
+    Invalidate the education sub-check whenever an Education row is
+    created or updated, but only if the data actually changed (hash differs).
+    """
+    profile      = instance.candidate          # CandidateProfile FK
+    user         = profile.user
+    verification = _get_or_init_verification(user)
+
+    if _hashes_differ(verification, profile, 'education'):
+        prev = verification.education_status
+        verification.invalidate_education()
+        logger.info(
+            f"[Signal] Education {'added' if created else 'updated'} for user {user.id} "
+            f"— education_status: {prev} → PENDING"
+        )
+
+
+@receiver(post_delete, sender=Education)
+def on_education_deleted(sender, instance, **kwargs):
+    """Deleting an Education row always invalidates the education check."""
+    profile      = instance.candidate
+    user         = profile.user
+    verification = _get_or_init_verification(user)
+    prev = verification.education_status
+    verification.invalidate_education()
+    logger.info(
+        f"[Signal] Education deleted for user {user.id} "
+        f"— education_status: {prev} → PENDING"
+    )
+
+
+# ─── Work-experience signals ──────────────────────────────────────────────────
+
+@receiver(post_save, sender=WorkExperience)
+def on_experience_saved(sender, instance, created, **kwargs):
+    """
+    Invalidate the employment sub-check whenever a WorkExperience row is
+    created or updated, but only if the data actually changed.
+    """
+    profile      = instance.candidate
+    user         = profile.user
+    verification = _get_or_init_verification(user)
+
+    if _hashes_differ(verification, profile, 'employment'):
+        prev = verification.employment_status
+        verification.invalidate_employment()
+        logger.info(
+            f"[Signal] WorkExperience {'added' if created else 'updated'} for user {user.id} "
+            f"— employment_status: {prev} → PENDING"
+        )
+
+
+@receiver(post_delete, sender=WorkExperience)
+def on_experience_deleted(sender, instance, **kwargs):
+    """Deleting a WorkExperience row always invalidates the employment check."""
+    profile      = instance.candidate
+    user         = profile.user
+    verification = _get_or_init_verification(user)
+    prev = verification.employment_status
+    verification.invalidate_employment()
+    logger.info(
+        f"[Signal] WorkExperience deleted for user {user.id} "
+        f"— employment_status: {prev} → PENDING"
+    )

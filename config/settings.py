@@ -1,0 +1,381 @@
+# =============================================================================
+# SUPABASE + DJANGO INTEGRATION
+# =============================================================================
+#
+# Architecture:
+# ┌─────────────┐     sign_up / sign_in      ┌─────────────────┐
+# │   Client    │ ─────────────────────────► │  Supabase Auth  │
+# │  (React /   │ ◄───────────────────────── │  (GoTrue)       │
+# │   Mobile)   │   access_token + refresh   └────────┬────────┘
+# └──────┬──────┘                                     │ JWT signed
+#        │ Bearer <access_token>                       │ with SUPABASE_JWT_SECRET (HS256)
+#        │                                             │ aud = "authenticated"
+#        ▼                                             │ sub = supabase_user_id (UUID)
+# ┌─────────────────┐  PyJWT verifies token   ◄────────┘
+# │  Django DRF     │  ─── syncs user into Account model ───►  Supabase Postgres
+# │  (our backend)  │  ─── all ORM queries ─────────────────►  (pgvector enabled)
+# └─────────────────┘
+#
+# Token flow:
+#   POST /api/v1/auth/login/   → calls supabase.auth.sign_in_with_password()
+#                                returns { access_token, refresh_token, user }
+#   POST /api/v1/auth/refresh/ → calls supabase.auth.refresh_session()
+#   POST /api/v1/auth/logout/  → calls supabase.auth.sign_out()
+#   POST /api/v1/auth/register/ → calls supabase.auth.sign_up()
+#
+# Django never generates its own tokens. Supabase is the single source of truth
+# for authentication. Django only verifies and acts on Supabase-issued JWTs.
+#
+# pgvector:
+#   Supabase Postgres ships with pgvector pre-installed.
+#   Run: CREATE EXTENSION IF NOT EXISTS vector; (once, in Supabase SQL editor)
+#   Then Django migrations create the HNSW indexes as normal.
+
+
+# =============================================================================
+# server/config/settings/base.py  (Supabase edition)
+# =============================================================================
+"""
+Replace the previous settings.py with this one.
+Remove: rest_framework_simplejwt from INSTALLED_APPS and THIRD_PARTY_APPS.
+"""
+
+import os
+import dj_database_url
+from pathlib import Path 
+from dotenv import load_dotenv
+from config.celery_beat_schedule import BEAT_SCHEDULE
+
+load_dotenv()
+
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
+LOG_DIR = BASE_DIR / "logs"
+LOG_DIR.mkdir(exist_ok=True)
+SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
+DEBUG = os.getenv("DEBUG", False)
+ALLOWED_HOSTS = list(os.getenv("ALLOWED_HOSTS", ["*"]))
+
+DJANGO_APPS = [
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+    "django.contrib.postgres",
+]
+
+THIRD_PARTY_APPS = [
+    "rest_framework",
+    "corsheaders",
+    "django_filters",
+    "channels",
+    "drf_spectacular",
+]
+
+LOCAL_APPS = [
+    "apps.users",
+    "apps.candidates",
+    "apps.recruiters",
+    "apps.jobs",
+    "apps.applications",
+    "apps.matching",
+    "apps.interviews",
+    "apps.onboarding",
+    "apps.chats",
+    "apps.analytics",
+    "apps.admins",
+    "apps.notifications",
+]
+
+INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
+
+MIDDLEWARE = [
+    "corsheaders.middleware.CorsMiddleware",
+    "django.middleware.security.SecurityMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "core.middleware.RequestLoggingMiddleware",
+]
+
+ROOT_URLCONF = "config.urls"
+WSGI_APPLICATION = "config.wsgi.application"
+ASGI_APPLICATION = "config.asgi.application"
+
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [BASE_DIR / "templates"],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.debug",
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+            ],
+        },
+    },
+]
+
+# ---------------------------------------------------------------------------
+# Auth
+# ---------------------------------------------------------------------------
+AUTH_USER_MODEL = 'users.Account'
+
+AUTH_PASSWORD_VALIDATORS = [
+    {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'},
+]
+
+# ---------------------------------------------------------------------------
+# Internationalization
+# ---------------------------------------------------------------------------
+LANGUAGE_CODE = 'en-us'
+TIME_ZONE = 'UTC'
+USE_I18N = True
+USE_TZ = True
+
+# ---------------------------------------------------------------------------
+# Static & Media
+# ---------------------------------------------------------------------------
+STATIC_URL = '/static/'
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+MEDIA_URL = '/media/'
+MEDIA_ROOT = BASE_DIR / 'media'
+
+DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+
+# ---------------------------------------------------------------------------
+# Database — Supabase Postgres
+# ---------------------------------------------------------------------------
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": os.getenv("DB_NAME"),
+        "USER": os.getenv("DB_USER"),
+        "PASSWORD": os.getenv("DB_PASSWORD"),
+        "HOST": os.getenv("DB_HOST"),
+        "PORT": os.getenv("DB_PORT"),
+        "OPTIONS": {
+            "sslmode": "require",  # Supabase requires SSL
+        },
+    }
+}
+
+# DATABASES = {
+#     "default": dj_database_url.config(
+#         default=os.getenv("CONNECTION_URL"),
+#         conn_max_age=600,
+#         ssl_require=True,
+#     )
+# }
+
+# DATABASES = {
+#     "default": {
+#         "ENGINE": os.getenv("ENGINE", "django.db.backends.postgresql"),
+#         "DATABASE": os.getenv("DATABASE", "postgres"),
+#         "USER": os.getenv("USER", "postgres"),
+#         "NAME": os.getenv("NAME", "postgres"),
+#         "PASSWORD": os.getenv("SUPABASE_DB_PASSWORD"),
+#         "HOST": os.getenv("HOST"),
+#         "PORT": os.getenv("PORT", "5432"),
+#         "OPTIONS": {
+#             "sslmode": "require",
+#         },
+#     }
+# }
+
+# # Django 4.2+ — required for Supabase Postgres SSL connections
+# DATABASES["default"]["OPTIONS"] = {
+#     "sslmode": "require",
+#     # If you're connecting directly (not via pooler), also add:
+#     # "sslrootcert": str(BASE_DIR / "certs" / "supabase-ca.crt"),
+# }
+
+# ── Email Backend ─────────────────────────────────────────────────────────────
+# Development:
+EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
+EMAIL_HOST       = 'smtp.sendgrid.net'        # or SES, Mailgun, etc.
+EMAIL_PORT       = 587
+EMAIL_USE_TLS    = True
+EMAIL_HOST_USER  = 'apikey'
+EMAIL_HOST_PASSWORD = 'your-sendgrid-api-key'
+DEFAULT_FROM_EMAIL  = 'noreply@yourplatform.com'
+
+# ── Web Push (VAPID) ──────────────────────────────────────────────────────────
+# Generate with: python -c "from py_vapid import Vapid; v=Vapid(); v.generate_keys(); print(v.private_pem().decode())"
+VAPID_PRIVATE_KEY = 'your-vapid-private-key'
+VAPID_CLAIMS = {
+    'sub': 'mailto:admin@yourplatform.com',
+}
+
+# ---------------------------------------------------------------------------
+# Supabase configuration
+# ---------------------------------------------------------------------------
+# Get these from: Supabase Dashboard → Project Settings → API
+
+SUPABASE_URL = os.getenv("SUPABASE_URL")                  # https://xxxx.supabase.co
+SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY")        # public anon key (safe to expose)
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")  # secret! never expose
+
+# JWT secret — from: Project Settings → API → JWT Settings → JWT Secret
+# This is the shared secret used to verify Supabase-issued JWTs with PyJWT (HS256).
+# NOTE: Supabase tokens use aud="authenticated" — we pass this during verification.
+SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET")
+
+# ---------------------------------------------------------------------------
+# Django REST Framework — Custom Supabase JWT Authentication
+# ---------------------------------------------------------------------------
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": (
+        # Our custom authenticator verifies Supabase JWTs and returns a Django user
+        "apps.users.authentication.SupabaseJWTAuthentication",
+    ),
+    "DEFAULT_PERMISSION_CLASSES": (
+        "rest_framework.permissions.IsAuthenticated",
+    ),
+    "DEFAULT_FILTER_BACKENDS": (
+        "django_filters.rest_framework.DjangoFilterBackend",
+        "rest_framework.filters.SearchFilter",
+        "rest_framework.filters.OrderingFilter",
+    ),
+    "DEFAULT_PAGINATION_CLASS": "core.pagination.StandardPagination",
+    "PAGE_SIZE": 20,
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "EXCEPTION_HANDLER": "core.exceptions.custom_exception_handler",
+}
+
+# ---------------------------------------------------------------------------
+# Celery
+# ---------------------------------------------------------------------------
+CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", default="redis://localhost:6379/0")
+CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", default="redis://localhost:6379/1")
+CELERY_ACCEPT_CONTENT = ["json"]
+CELERY_TASK_SERIALIZER = "json"
+CELERY_RESULT_SERIALIZER = "json"
+CELERY_TIMEZONE = "UTC"
+CELERY_TASK_TRACK_STARTED = True
+CELERY_TASK_TIME_LIMIT = 300
+CELERY_TASK_SOFT_TIME_LIMIT = 240
+
+CELERY_BEAT_SCHEDULE = BEAT_SCHEDULE
+
+# ---------------------------------------------------------------------------
+# Cache (Redis)
+# ---------------------------------------------------------------------------
+CACHES = {
+    'default': {
+        'BACKEND': 'django_redis.cache.RedisCache', # or 'django.core.cache.backends.redis.RedisCache',
+        'LOCATION': 'redis://localhost:6379/2', # or 'redis://redis:6379/1',
+        'OPTIONS': {'CLIENT_CLASS': 'django_redis.client.DefaultClient'},
+        'TIMEOUT': 300,
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Django Channels
+# ---------------------------------------------------------------------------
+CHANNEL_LAYERS = {
+    "default": {
+        "BACKEND": "channels_redis.core.RedisChannelLayer",
+        "CONFIG": {
+            "hosts": [os.getenv("REDIS_URL", default="redis://localhost:6379/2")] # or 'hosts': [('redis', 6379)],
+        },
+    }
+}
+
+# ---------------------------------------------------------------------------
+# CORS
+# ---------------------------------------------------------------------------
+cors_env = os.getenv("CORS_ALLOWED_ORIGINS", "")
+CORS_ALLOWED_ORIGINS = [origin.strip() for origin in cors_env.split(",") if origin.strip()]
+
+CORS_ALLOW_CREDENTIALS = True
+
+# ---------------------------------------------------------------------------
+# API Docs (drf-spectacular)
+# ---------------------------------------------------------------------------
+SPECTACULAR_SETTINGS = {
+    'TITLE': 'Enterprise ATS API',
+    'DESCRIPTION': 'Applicant Tracking System — full recruitment pipeline',
+    'VERSION': '1.0.0',
+    'SERVE_INCLUDE_SCHEMA': False,
+}
+
+
+# ---------------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------------
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'verbose': {
+            'format': '[{asctime}] {levelname} {name} {message}',
+            'style': '{',
+        },
+        'simple': {
+            'format': '{levelname} {message}',
+            'style': '{',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'formatter': 'verbose',
+        },
+        'file': {
+            'class': 'logging.handlers.RotatingFileHandler',
+            'filename': BASE_DIR / 'logs/ats.log',
+            'maxBytes': 1024 * 1024 * 10,  # 10 MB
+            'backupCount': 5,
+            'formatter': 'verbose',
+        },
+        'error_file': {
+            "level": "ERROR",
+            "class": "logging.handlers.RotatingFileHandler",
+            "filename": LOG_DIR / "errors.log",
+            "maxBytes": 1024 * 1024 * 5,
+            "backupCount": 5,
+            "formatter": "verbose",
+        },
+    },
+    'root': {
+        'handlers': ['console', 'file'],
+        'level': 'INFO',
+    },
+    'loggers': {
+        'django': {'handlers': ['console', 'file'], 'level': 'INFO', 'propagate': True},
+        'apps': {'handlers': ['console', 'file', 'error_file'], 'level': 'DEBUG', 'propagate': False},
+        'celery': {'handlers': ['console', 'file'], 'level': 'INFO', 'propagate': False},
+        'apps.analytics':    {'handlers': ['console'], 'level': 'INFO', 'propagate': False},
+        'apps.admin_app':    {'handlers': ['console'], 'level': 'INFO', 'propagate': False},
+        'apps.notifications':{'handlers': ['console'], 'level': 'INFO', 'propagate': False},  
+    },
+
+}
+
+# ---------------------------------------------------------------------------
+# AI / Embedding
+# ---------------------------------------------------------------------------
+EMBEDDING_MODEL =  os.getenv("EMBEDDING_MODEL", default='all-MiniLM-L6-v2')
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", default="")
+ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", default="")
+GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY", default="")
+
+# ATS-specific
+ATS_MATCH_TOP_K = 200          # initial vector similarity recall
+ATS_RERANK_TOP_K = 20          # after reranking
+ATS_LLM_REVIEW_TOP_K = 10      # LLM justification pass
+MATCH_STALE_HOURS = 24         # recompute if older than N hours
+EMBEDDING_DIMENSIONS = 1536 
+RERANKER_MODEL = os.getenv("RERANKER_MODEL", default="cross-encoder/ms-marco-MiniLM-L-6-v2")
+LLM_MODEL = os.getenv("LLM_MODEL", default="gpt-4o-mini")
