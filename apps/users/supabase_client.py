@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 def get_supabase_client():
     """
     Returns the public Supabase client (anon key).
+    Call invalidate_supabase_clients() to force re-initialisation (e.g., key rotation).
     Used for sign-up and login — standard user-facing auth.
     Cached at module level so the client is created only once.
     """
@@ -62,3 +63,9 @@ def get_supabase_admin_client():
     except Exception as exc:
         logger.critical("supabase_admin_client_init_failed", extra={"error": str(exc)})
         raise
+
+def invalidate_supabase_clients() -> None:
+   """Clear cached clients — call after key rotation or connectivity recovery."""
+   get_supabase_client.cache_clear()
+   get_supabase_admin_client.cache_clear()
+   logger.info("supabase_clients_cache_cleared")

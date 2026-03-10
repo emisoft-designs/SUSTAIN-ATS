@@ -18,11 +18,11 @@ No other file in apps/candidates/ imports from apps/applications/.
 """
 import logging
 from celery import shared_task
-from matching.services import compute_match_score, store_match_score
-from jobs.models import JobPost
+
 from django.contrib.auth import get_user_model
 
-User = get_user_model()
+# NOTE: All cross-app imports are intentionally deferred to task function bodies
+# to prevent circular imports and AppRegistryNotReady errors at Celery worker startup.
 
 logger = logging.getLogger('apps.candidates')
 
@@ -35,12 +35,15 @@ def compute_matches_for_candidate(self, candidate_id: str):
         from apps.jobs.models import JobPost
         from apps.matching.tasks import compute_job_match
 
-        candidate = User.objects.get(id=candidate_id)
-        jobs = JobPost.objects.filter(is_active=True, is_published=True)
-        for job in jobs:
+        candidate = get_user_model().objects.get(id=candidate_id)
+        jobs = JobPost.objects.filter(is_active=True, is_published=True).only('id')
+        count = 0
+        for job in jobs.iterator():
+            # iterator() avoids loading all jobs into memory
             compute_job_match.delay(str(candidate.id), str(job.id))
+            count += 1
         logger.info(
-            f"compute_matches_for_candidate: queued {jobs.count()} matches "
+            f"compute_matches_for_candidate: queued {count} matches "
             f"for candidate {candidate_id}"
         )
     except Exception as exc:
@@ -164,7 +167,7 @@ def _send_result_notification(candidate_id: str, verification):
         elif verification.overall_status == 'failed':
             send_notification.delay(
                 user_id=candidate_id,
-                notification_type='stage_advanced',
+                notification_type='background_check_failed',
                 title='Background Check — Action Required',
                 message=(
                     'We could not verify some of your profile information. '
@@ -196,3 +199,4 @@ def _send_result_notification(candidate_id: str, verification):
 
     except Exception as exc:
         logger.warning(f"_send_result_notification failed for {candidate_id}: {exc}")
+

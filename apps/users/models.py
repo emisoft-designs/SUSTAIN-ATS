@@ -10,6 +10,7 @@ Supabase owns all credential management (password reset, email verification, MFA
 Django's Account is a profile/role store, not an auth store.
 """
 
+import uuid
 import logging
 from django.contrib.auth.models import AbstractBaseUser, PermissionsMixin, BaseUserManager
 from django.db import models
@@ -62,6 +63,11 @@ class Account(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
 
     Passwords in this model are intentionally unusable for all users
     except Django admin superusers.
+
+    ARCHITECTURE NOTE: Account intentionally does NOT inherit UUIDModel/BaseModel
+    because AbstractBaseUser provides its own PK. We declare the UUID PK explicitly
+    below to maintain FK consistency with all BaseModel-derived models.
+    
     """
 
     class Role(models.TextChoices):
@@ -71,6 +77,14 @@ class Account(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
         RECRUITER       = "recruiter",      "Recruiter"
         INTERVIEWER     = "interviewer",    "Interviewer"
         CANDIDATE       = "candidate",      "Candidate"
+
+    # Supabase Auth link — the UUID from auth.users.id (JWT sub claim)
+    # null=True only for Django admin superusers who bypass Supabase
+    # supabase_uid = models.UUIDField(unique=True, null=True, blank=True, db_index=True)
+
+    # Explicit UUID primary key — must be declared here since AbstractBaseUser
+    # does not provide one and we cannot inherit UUIDModel directly.
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
 
     # Supabase Auth link — the UUID from auth.users.id (JWT sub claim)
     # null=True only for Django admin superusers who bypass Supabase

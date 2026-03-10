@@ -42,14 +42,25 @@ class IsRecruiterOrAdmin(permissions.BasePermission):
         return request.user.is_authenticated and request.user.role in ('recruiter', 'admin', 'super_admin')
 
 
+# class IsOwnerOrAdmin(permissions.BasePermission):
+#     """Object-level: owner or admin."""
+#     def has_object_permission(self, request, view, obj):
+#         if request.user.role in ('admin', 'super_admin'):
+#             return True
+#         owner = getattr(obj, 'user', getattr(obj, 'candidate', None))
+#         return owner == request.user
+
 class IsOwnerOrAdmin(permissions.BasePermission):
     """Object-level: owner or admin."""
     def has_object_permission(self, request, view, obj):
         if request.user.role in ('admin', 'super_admin'):
             return True
-        owner = getattr(obj, 'user', getattr(obj, 'candidate', None))
-        return owner == request.user
-
+        # Resolve owner from common FK patterns — normalise to Account instance
+        owner = getattr(obj, 'user', None)
+        if owner is None: # 'candidate' FK points to a CandidateProfile, not Account directly
+            candidate_profile = getattr(obj, 'candidate', None)
+            owner = getattr(candidate_profile, 'user', None)
+        return owner is not None and owner == request.user
 
 class ReadOnly(permissions.BasePermission):
     def has_permission(self, request, view):

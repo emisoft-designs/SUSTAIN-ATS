@@ -64,8 +64,8 @@ class CandidateProfileViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelV
     def perform_update(self, serializer):
         instance = serializer.save()
         from apps.matching.tasks import generate_candidate_embedding, compute_matches_for_candidate
-        generate_candidate_embedding.delay(str(instance.id))
-        compute_matches_for_candidate.delay(str(instance.id))
+        generate_candidate_embedding.delay(str(instance.id)) # CandidateProfile UUID
+        compute_matches_for_candidate.delay(str(instance.user_id)) # User UUID — task expects User.id
         logger.info(
             f"CandidateProfile updated for user {instance.user_id} "
             f"— re-embedding triggered."
@@ -269,7 +269,9 @@ class CandidateVerificationViewSet(LoggingMixin, ActionResponseMixin, viewsets.R
                 verification.employment_verified_at = now
 
         verification._sync_overall()
-        verification.save()
+        verification.save(update_fields=['education_status', 'education_notes', 'education_verified_at',
+                                         'employment_status', 'employment_notes', 'employment_verified_at',
+                                         'overall_status', 'updated_at',])
 
         VerificationCheckLog.objects.create(
             verification=verification,
@@ -306,6 +308,7 @@ class MyVerificationView(ActionResponseMixin, APIView):
     """
     Candidate's own verification summary.
 
+    Only accessible by users with the candidate role.
     GET  /api/v1/candidates/verifications/me/
          Returns current sub-check statuses and any missing profile fields.
 
@@ -313,7 +316,7 @@ class MyVerificationView(ActionResponseMixin, APIView):
          Candidate explicitly requests a re-check after updating their profile.
          Useful when a previous check FAILED and they have since corrected the data.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsCandidate]
 
     def get(self, request):
         verification, _ = CandidateVerification.objects.get_or_create(

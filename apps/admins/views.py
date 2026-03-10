@@ -1,5 +1,5 @@
 """
-server/apps/admin_app/views.py
+server/apps/admin/views.py
 
 Complete Admin API:
   /api/v1/admin/users/               — User management

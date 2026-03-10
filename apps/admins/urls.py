@@ -1,5 +1,5 @@
 """
-server/apps/admin_app/urls.py
+server/apps/admin/urls.py
 """
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter

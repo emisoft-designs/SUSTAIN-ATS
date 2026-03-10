@@ -67,7 +67,7 @@ class CandidateVerificationAdmin(admin.ModelAdmin):
         'last_checked_at', 'updated_at',
     ]
     list_filter     = ['overall_status', 'education_status', 'employment_status']
-    search_fields   = ['candidate__email', 'candidate__first_name', 'candidate__last_name']
+    search_fields   = ['candidate__email', 'candidate__first_name', 'candidate__last_name', 'candidate__supabase_uid']
     readonly_fields = [
         'id', 'candidate',
         'education_data_hash', 'employment_data_hash',
@@ -89,8 +89,10 @@ class VerificationCheckLogAdmin(admin.ModelAdmin):
     ]
     list_filter     = ['check_type', 'result', 'triggered_by']
     search_fields   = ['verification__candidate__email']
-    readonly_fields = [f.name for f in VerificationCheckLog._meta.get_fields()
-                       if hasattr(f, 'name')]
+    readonly_fields = [
+        f.name for f in VerificationCheckLog._meta.get_fields()
+                       if hasattr(f, 'name') and not f.is_relation #  Exclude reverse relation descriptors
+                    ]
 
     def has_add_permission(self, request):
         return False

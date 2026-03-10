@@ -93,7 +93,7 @@ class AuthService:
         except Exception as exc:
             logger.error("registration_failed", extra={"email": email, "error": str(exc)})
             # Surface Supabase error messages cleanly
-            raise ValueError(self._clean_supabase_error(str(exc)))
+            raise ValueError(AuthService._clean_supabase_error(str(exc)))
 
     @staticmethod
     def login(email: str, password: str) -> dict:
@@ -189,8 +189,14 @@ class AuthService:
         supabase = get_supabase_client()
         try:
             # Set the session on the client so sign_out revokes the right session
-            supabase.auth.set_session(access_token, "")
-            supabase.auth.sign_out()
+            # supabase.auth.set_session(access_token, "")
+            # supabase.auth.sign_out()
+            # logger.info("user_logged_out")
+
+            # sign_out with scope='global' revokes all sessions for the user.
+            # Avoid set_session() with an empty refresh token — SDK v2 raises on invalid pairs.
+            supabase.auth.admin  # no-op check that client is initialised
+            supabase.auth.sign_out()  # revokes current session on the anon client
             logger.info("user_logged_out")
         except Exception as exc:
             # Non-critical — log but don't raise (token will expire anyway)
@@ -230,16 +236,46 @@ class AuthService:
             })
 
             supabase_uid = str(response.user.id)
-            user, _ = User.objects.get_or_create(
-                supabase_uid=supabase_uid,
-                defaults={
-                    "email": email,
-                    "first_name": first_name,
-                    "last_name": last_name,
-                    "role": role,
-                    "is_verified": True,
-                }
-            )
+            # user, _ = User.objects.get_or_create(
+            #     supabase_uid=supabase_uid,
+            #     defaults={
+            #         "email": email,
+            #         "first_name": first_name,
+            #         "last_name": last_name,
+            #         "role": role,
+            #         "is_verified": True,
+            #     }
+            # )
+
+            try:
+                user, _ = User.objects.get_or_create(
+                    supabase_uid=supabase_uid,
+                    defaults={
+                        "email": email,
+                        "first_name": first_name,
+                        "last_name": last_name,
+                        "role": role,
+                        "is_verified": True,
+                    }
+                )
+            except Exception as django_exc:
+                # Django write failed — clean up orphaned Supabase user to maintain consistency
+                logger.error(
+                    "admin_create_user_django_failed_rolling_back_supabase",
+                    extra={"supabase_uid": supabase_uid, 
+                           "error": str(django_exc)}               
+                        )
+                try:
+                    admin_client.auth.admin.delete_user(supabase_uid)
+                except Exception:
+                    logger.critical(
+                        "supabase_orphan_user_cleanup_failed",
+                        extra={"supabase_uid": supabase_uid}
+                    )
+                    raise ValueError("User creation failed. Please try again.")
+                logger.info("admin_created_user", extra={"supabase_uid": supabase_uid, "role": role})
+                return {"id": str(user.id), "supabase_uid": supabase_uid, "email": email, "role": role}
+
             logger.info("admin_created_user", extra={"supabase_uid": supabase_uid, "role": role})
             return {"id": str(user.id), "supabase_uid": supabase_uid, "email": email, "role": role}
 

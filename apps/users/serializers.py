@@ -32,16 +32,21 @@ class RegisterSerializer(serializers.Serializer):
     first_name = serializers.CharField(max_length=150)
     last_name = serializers.CharField(max_length=150)
     role = serializers.ChoiceField(
-        choices=["candidate"],  # Public registration is candidate-only
+        choices=[("candidate", "Candidate")],  # Public registration is candidate-only
         default="candidate",
         required=False,
     )
 
+    def validate_email(self, value: str) -> str:
+        """Normalise to lowercase — Supabase lowercases emails on sign-up."""
+        return value.lower().strip()
 
 class LoginSerializer(serializers.Serializer):
     email = serializers.EmailField()
     password = serializers.CharField(write_only=True)
 
+    def validate_email(self, value: str) -> str:
+        return value.lower().strip()
 
 class TokenRefreshSerializer(serializers.Serializer):
     refresh_token = serializers.CharField()

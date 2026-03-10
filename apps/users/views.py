@@ -110,10 +110,19 @@ class LogoutView(APIView):
     def post(self, request):
         try:
             # Extract raw token from header to pass to Supabase sign_out
+            # auth_header = request.META.get("HTTP_AUTHORIZATION", "")
+            # token = auth_header.split(" ", 1)[1] if " " in auth_header else ""
+            # AuthService.logout(token)
+            # return Response({"detail": "Logged out successfully."}, status=status.HTTP_200_OK)
+
+            # Extract raw token — DRF already validated the token exists (IsAuthenticated)
             auth_header = request.META.get("HTTP_AUTHORIZATION", "")
-            token = auth_header.split(" ", 1)[1] if " " in auth_header else ""
-            AuthService.logout(token)
-            return Response({"detail": "Logged out successfully."}, status=status.HTTP_200_OK)
+            parts = auth_header.split(" ", 1)
+            token = parts[1].strip() if len(parts) == 2 else ""
+            if token:
+                AuthService.logout(token)
+                return Response({"detail": "Logged out successfully."}, status=status.HTTP_200_OK)
+
         except Exception as exc:
             logger.warning("logout_view_error", extra={"error": str(exc)})
             return Response({"detail": "Logged out."}, status=status.HTTP_200_OK)
@@ -147,8 +156,11 @@ class UserViewSet(viewsets.ModelViewSet):
     """
     queryset = User.objects.all().order_by("-created_at")
     serializer_class = UserSerializer
-    permission_classes = [IsAuthenticated, IsAdminUser]
+    permission_classes = [IsAuthenticated, IsAdminUser] # All actions require admin except 'me' / 'update_me'
     pagination_class = StandardPagination
+
+    # Security note: destroy() is intentionally admin-only — Account deletion must also
+    # call AuthService.delete_user() to remove from Supabase. Override destroy() below.
 
     def get_serializer_class(self):
         if self.action in ("update", "partial_update", "update_me"):
@@ -187,3 +199,19 @@ class UserViewSet(viewsets.ModelViewSet):
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
+    def destroy(self, request, *args, **kwargs):
+        """
+        Override to ensure Supabase user is deleted alongside Django Account.
+        TODO: Implement AuthService.delete_user(supabase_uid) when admin deletion is required. 
+        """
+        instance = self.get_object()
+        supabase_uid = str(instance.supabase_uid) if instance.supabase_uid else None
+        self.perform_destroy(instance)
+        if supabase_uid:
+            try:
+                from .supabase_client import get_supabase_admin_client
+                get_supabase_admin_client().auth.admin.delete_user(supabase_uid)
+                logger.info("supabase_user_deleted", extra={"supabase_uid": supabase_uid})
+            except Exception as exc:
+                logger.error("supabase_user_delete_failed", extra={"supabase_uid": supabase_uid, "error": str(exc)})
+                return Response(status=status.HTTP_204_NO_CONTENT)

@@ -25,16 +25,9 @@ router.register(r'verifications',  CandidateVerificationViewSet, basename='candi
 
 urlpatterns = [
     # Candidate's own verification — must be declared before the router
-    # so  /verifications/me/  is matched before  /verifications/{uuid}/
-    path(
-        'verifications/me/',
-        MyVerificationView.as_view(),
-        name='my-verification',
-    ),
-    path(
-        'verifications/me/request-recheck/',
-        MyVerificationView.as_view(),
-        name='my-verification-recheck',
-    ),
+    # GET /verifications/me/ → candidate reads their verification summary
+    path('verifications/me/', MyVerificationView.as_view(http_method_names=['get']), name='my-verification',),
+    # POST /verifications/me/request-recheck/ → candidate requests a new check
+    path('verifications/me/request-recheck/', MyVerificationView.as_view(), name='my-verification-recheck',),
     path('', include(router.urls)),
 ]

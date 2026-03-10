@@ -5,10 +5,12 @@ import uuid
 from django.db import models
 from django.contrib.auth import get_user_model
 
+from core.models import BaseModel
+
 User = get_user_model()
 
 
-class Company(models.Model):
+class Company(BaseModel):
     id           = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name         = models.CharField(max_length=255)
     website      = models.URLField(blank=True)
@@ -16,8 +18,7 @@ class Company(models.Model):
     industry     = models.CharField(max_length=200, blank=True)
     company_size = models.CharField(max_length=50, blank=True)
     location     = models.CharField(max_length=255, blank=True)
-    logo_url     = models.URLField(blank=True)
-    created_at   = models.DateTimeField(auto_now_add=True)
+    logo_url     = models.URLField(blank=True) 
 
     class Meta:
         db_table = 'companies'
@@ -27,7 +28,7 @@ class Company(models.Model):
         return self.name
 
 
-class RecruiterProfile(models.Model):
+class RecruiterProfile(BaseModel):
     id         = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user       = models.OneToOneField(User, on_delete=models.CASCADE, related_name='recruiter_profile')
     company    = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='recruiters')
@@ -35,8 +36,7 @@ class RecruiterProfile(models.Model):
     phone      = models.CharField(max_length=30, blank=True)
     linkedin   = models.URLField(blank=True)
     avatar     = models.URLField(blank=True)
-    is_admin   = models.BooleanField(default=False)
-    created_at = models.DateTimeField(auto_now_add=True)
+    is_admin   = models.BooleanField(default=False) 
 
     class Meta:
         db_table = 'recruiter_profiles'
@@ -45,12 +45,11 @@ class RecruiterProfile(models.Model):
         return f"{self.user} ({self.company.name})"
 
 
-class HiringTeam(models.Model):
+class HiringTeam(BaseModel):
     id          = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     company     = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='teams')
     name        = models.CharField(max_length=255)
-    description = models.TextField(blank=True)
-    created_at  = models.DateTimeField(auto_now_add=True)
+    description = models.TextField(blank=True) 
 
     class Meta:
         db_table = 'hiring_teams'
@@ -59,7 +58,7 @@ class HiringTeam(models.Model):
         return self.name
 
 
-class HiringTeamMember(models.Model):
+class HiringTeamMember(BaseModel):
     class Role(models.TextChoices):
         LEAD      = 'lead',      'Lead Recruiter'
         RECRUITER = 'recruiter', 'Recruiter'

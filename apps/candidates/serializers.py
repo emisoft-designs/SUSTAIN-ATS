@@ -25,7 +25,10 @@ class CandidateSkillSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         skill_id = validated_data.pop('skill_id')
-        skill    = Skill.objects.get(id=skill_id)
+        try:
+            skill    = Skill.objects.get(id=skill_id)
+        except Skill.DoesNotExist:
+            raise serializers.ValidationError({'skill_id': f'Skill with id={skill_id} does not exist.'})
         return CandidateSkill.objects.create(skill=skill, **validated_data)
 
 
@@ -108,7 +111,7 @@ class CandidateProfileSerializer(serializers.ModelSerializer):
     def get_verification_status(self, obj) -> str:
         try:
             return obj.user.verification.overall_status
-        except Exception:
+        except (AttributeError, CandidateVerification.DoesNotExist):
             return CandidateVerification.Status.PENDING
 
 
@@ -163,7 +166,13 @@ class CandidateVerificationSerializer(serializers.ModelSerializer):
             'is_fully_verified', 'has_missing_data',
             'check_logs', 'created_at', 'updated_at',
         ]
-        read_only_fields = fields
+        read_only_fields = ['id', 'candidate', 'candidate_email', 'candidate_name',
+                            'education_status', 'education_verified_at', 'education_notes',
+                            'employment_status', 'employment_verified_at', 'employment_notes',
+                            'overall_status', 'last_checked_at',
+                            'is_fully_verified', 'has_missing_data',
+                            'check_logs', 'created_at', 'updated_at',       
+                        ]   # Explicit copy — avoids shared mutable reference with fields         
 
     def get_candidate_name(self, obj):
         return obj.candidate.get_full_name()
@@ -189,6 +198,13 @@ class CandidateVerificationSummarySerializer(serializers.ModelSerializer):
         ]
 
     def get_missing_fields(self, obj) -> list:
+        # Lazy import to avoid circular dependency:
+        # serializers → services → models → serializers
+        # This is intentional; keep import inside method.
         from apps.candidates.services import BackgroundCheckService
-        _, missing = BackgroundCheckService.has_sufficient_data(obj.candidate)
-        return missing
+        # noqa: PLC0415
+        try:
+            _, missing = BackgroundCheckService.has_sufficient_data(obj.candidate)
+            return missing
+        except Exception:
+            return []

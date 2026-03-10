@@ -35,3 +35,5 @@ class BaseModel(UUIDModel, TimeStampedModel):
     """Combine UUID PK + timestamps. Use this as the standard base."""
     class Meta:
         abstract = True
+        ordering = ["-created_at"]  # Consistent default ordering across all models
+        get_latest_by = "created_at"

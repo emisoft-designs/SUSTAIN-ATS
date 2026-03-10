@@ -116,16 +116,30 @@ class SupabaseJWTAuthentication(BaseAuthentication):
             user = User.objects.get(supabase_uid=supabase_uid)
 
             # Sync email if it changed in Supabase
-            if email and user.email != email:
-                user.email = email
-                user.save(update_fields=["email", "updated_at"])
-                logger.info("user_email_synced", extra={"supabase_uid": supabase_uid})
+            # if email and user.email != email:
+            #     user.email = email
+            #     user.save(update_fields=["email", "updated_at"])
+            #     logger.info("user_email_synced", extra={"supabase_uid": supabase_uid})
 
+            if email and user.email != email: # Use queryset update to avoid loading full model for a single field change
+                User.objects.filter(pk=user.pk).update(email=email)
+                user.email = email  # Keep in-memory object consistent
+                logger.info("user_email_synced", extra={"supabase_uid": supabase_uid})
             return user
 
         except User.DoesNotExist:
             # First login — create Django Account from token claims
             try:
+                # user = User.objects.create(
+                #     supabase_uid=supabase_uid,
+                #     email=email,
+                #     first_name=user_metadata.get("first_name", ""),
+                #     last_name=user_metadata.get("last_name", ""),
+                #     role=user_metadata.get("role", User.Role.CANDIDATE),
+                #     is_active=True,
+                #     # No password on Django side — Supabase owns authentication
+                #     password="!",  # Django unusable password
+                # )
                 user = User.objects.create(
                     supabase_uid=supabase_uid,
                     email=email,
@@ -133,8 +147,7 @@ class SupabaseJWTAuthentication(BaseAuthentication):
                     last_name=user_metadata.get("last_name", ""),
                     role=user_metadata.get("role", User.Role.CANDIDATE),
                     is_active=True,
-                    # No password on Django side — Supabase owns authentication
-                    password="!",  # Django unusable password
+                    # create_user calls set_unusable_password() — correct approach
                 )
                 logger.info("user_auto_created_from_supabase", extra={
                     "supabase_uid": supabase_uid, "email": email

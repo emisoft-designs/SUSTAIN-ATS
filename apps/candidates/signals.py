@@ -15,7 +15,28 @@ logger = logging.getLogger('apps.candidates')
 
 @receiver(post_save, sender=CandidateProfile)
 def trigger_candidate_embedding(sender, instance, created, **kwargs):
-    """Re-generate vector embedding whenever the profile is saved."""
+    """
+    Re-generate vector embedding whenever the profile is saved.
+    GUARD: Skip if only embedding-internal fields were updated to prevent
+    the infinite loop: embedding task saves profile → signal fires → re-queue.
+    """
+    # try:
+    #     from apps.matching.tasks import generate_candidate_embedding
+    #     generate_candidate_embedding.delay(str(instance.id))
+    #     verb = 'New' if created else 'Updated'
+    #     logger.info(f"[Signal] {verb} CandidateProfile {instance.id} — embedding queued.")
+    # except Exception as exc:
+    #     logger.error(
+    #         f"[Signal] Failed to queue embedding for CandidateProfile {instance.id}: {exc}"
+    #     )
+
+    # Fields updated by the embedding task itself — do not re-trigger
+    EMBEDDING_INTERNAL_FIELDS = frozenset({'embedding_updated_at', 'updated_at'})
+
+    update_fields = kwargs.get('update_fields')
+    if update_fields and set(update_fields).issubset(EMBEDDING_INTERNAL_FIELDS):
+        return # Embedding task's own save — skip to break the loop
+    
     try:
         from apps.matching.tasks import generate_candidate_embedding
         generate_candidate_embedding.delay(str(instance.id))
@@ -25,7 +46,6 @@ def trigger_candidate_embedding(sender, instance, created, **kwargs):
         logger.error(
             f"[Signal] Failed to queue embedding for CandidateProfile {instance.id}: {exc}"
         )
-
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -62,7 +82,15 @@ def on_education_saved(sender, instance, created, **kwargs):
     """
     Invalidate the education sub-check whenever an Education row is
     created or updated, but only if the data actually changed (hash differs).
+    GUARD: Skip bulk operations (update_fields covering only non-verification fields).
     """
+    # Only proceed if fields relevant to verification may have changed
+    VERIFICATION_FIELDS = frozenset({'school', 'degree', 'field_of_study', 'start_year', 'end_year'})
+    update_fields = kwargs.get('update_fields')
+    
+    if update_fields and not set(update_fields).intersection(VERIFICATION_FIELDS):
+        return
+    
     profile      = instance.candidate          # CandidateProfile FK
     user         = profile.user
     verification = _get_or_init_verification(user)
@@ -97,8 +125,16 @@ def on_experience_saved(sender, instance, created, **kwargs):
     """
     Invalidate the employment sub-check whenever a WorkExperience row is
     created or updated, but only if the data actually changed.
+    GUARD: Skip bulk operations (update_fields covering only non-verification fields).
     """
-    profile      = instance.candidate
+    # Only proceed if fields relevant to verification may have changed
+    VERIFICATION_FIELDS = frozenset({'company', 'title', 'start_date', 'end_date', 'current'})
+    update_fields = kwargs.get('update_fields')
+
+    if update_fields and not set(update_fields).intersection(VERIFICATION_FIELDS):
+        return
+    
+    profile      = instance.candidate # CandidateProfile FK\n
     user         = profile.user
     verification = _get_or_init_verification(user)
 

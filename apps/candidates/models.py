@@ -1,5 +1,11 @@
 """
-server/apps/candidates/models.py — Candidate profiles, skills, experience, education
+server/apps/candidates/models.py
+    KEY ARCHITECTURE CONTRACT:
+        CandidateVerification.candidate  →  FK to User (Account), NOT CandidateProfile.
+        BackgroundCheckService always receives a User instance as 'candidate' parameter.
+        CandidateProfile is accessed via user.candidate_profile (OneToOne reverse).
+    Signals resolve: 
+        Education.candidate (CandidateProfile FK) → .user (Account).
 """
 import uuid
 import hashlib
@@ -10,12 +16,13 @@ from django.contrib.auth import get_user_model
 from pgvector.django import VectorField, HnswIndex
 from django.conf import settings
 
+from core.models import BaseModel
+
 User = get_user_model()
 EMBEDDING_DIM = getattr(settings, 'EMBEDDING_DIMENSIONS', 384)
 
 
-class CandidateProfile(models.Model):
-    id                     = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+class CandidateProfile(BaseModel):
     user                   = models.OneToOneField(User, on_delete=models.CASCADE, related_name='candidate_profile')
     headline               = models.CharField(max_length=255, blank=True)
     bio                    = models.TextField(blank=True)
@@ -39,9 +46,6 @@ class CandidateProfile(models.Model):
     notice_period_days = models.PositiveIntegerField(default=0)
     is_verified        = models.BooleanField(default=False)
 
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
     class Meta:
         db_table = 'candidate_profiles'
         indexes  = [
@@ -58,8 +62,7 @@ class CandidateProfile(models.Model):
         return str(self.user)
 
 
-class Skill(models.Model):
-    id   = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+class Skill(BaseModel):
     name = models.CharField(max_length=100, unique=True, db_index=True)
 
     class Meta:
@@ -69,7 +72,7 @@ class Skill(models.Model):
         return self.name
 
 
-class CandidateSkill(models.Model):
+class CandidateSkill(BaseModel):
     class Level(models.TextChoices):
         BEGINNER     = 'beginner',     'Beginner'
         INTERMEDIATE = 'intermediate', 'Intermediate'
@@ -86,8 +89,7 @@ class CandidateSkill(models.Model):
         unique_together = ('candidate', 'skill')
 
 
-class WorkExperience(models.Model):
-    id          = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+class WorkExperience(BaseModel):
     candidate   = models.ForeignKey(CandidateProfile, on_delete=models.CASCADE, related_name='experiences')
     title       = models.CharField(max_length=255)
     company     = models.CharField(max_length=255)
@@ -96,15 +98,13 @@ class WorkExperience(models.Model):
     end_date    = models.DateField(null=True, blank=True)
     current     = models.BooleanField(default=False)
     description = models.TextField(blank=True)
-    created_at  = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         db_table = 'candidate_experience'
         ordering = ['-start_date']
 
 
-class Education(models.Model):
-    id             = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+class Education(BaseModel):
     candidate      = models.ForeignKey(CandidateProfile, on_delete=models.CASCADE, related_name='education')
     school         = models.CharField(max_length=255)
     degree         = models.CharField(max_length=255)
@@ -118,8 +118,7 @@ class Education(models.Model):
         ordering = ['-start_year']
 
 
-class Project(models.Model):
-    id          = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+class Project(BaseModel):
     candidate   = models.ForeignKey(CandidateProfile, on_delete=models.CASCADE, related_name='projects')
     name        = models.CharField(max_length=255)
     link        = models.URLField(blank=True)
@@ -130,8 +129,7 @@ class Project(models.Model):
         db_table = 'candidate_projects'
 
 
-class Certification(models.Model):
-    id        = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+class Certification(BaseModel):
     candidate = models.ForeignKey(CandidateProfile, on_delete=models.CASCADE, related_name='certifications')
     name      = models.CharField(max_length=255)
     issuer    = models.CharField(max_length=255)
@@ -141,7 +139,7 @@ class Certification(models.Model):
         db_table = 'candidate_certifications'
 
 
-class CandidateLanguage(models.Model):
+class CandidateLanguage(BaseModel):
     class Level(models.TextChoices):
         NATIVE       = 'native',       'Native'
         FLUENT       = 'fluent',       'Fluent'
@@ -157,13 +155,12 @@ class CandidateLanguage(models.Model):
         db_table = 'candidate_languages'
 
 
-class CandidateVideo(models.Model):
+class CandidateVideo(BaseModel):
     """Self-introduction video uploaded by candidate."""
     class VideoType(models.TextChoices):
         INTRO      = 'intro',      'Self Introduction'
         ASSESSMENT = 'assessment', 'Assessment Response'
 
-    id           = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     candidate    = models.ForeignKey(CandidateProfile, on_delete=models.CASCADE, related_name='videos')
     application  = models.ForeignKey(
         'applications.Application', on_delete=models.CASCADE,
@@ -176,8 +173,7 @@ class CandidateVideo(models.Model):
     ai_score     = models.FloatField(null=True, blank=True)
     ai_feedback  = models.JSONField(default=dict, blank=True)
     reviewed     = models.BooleanField(default=False)
-    created_at   = models.DateTimeField(auto_now_add=True)
-
+    
     class Meta:
         db_table = 'candidate_videos'
         ordering = ['-created_at']
@@ -187,7 +183,7 @@ class CandidateVideo(models.Model):
 # Background-check models
 # ─────────────────────────────────────────────────────────────────────────────
 
-class CandidateVerification(models.Model):
+class CandidateVerification(BaseModel):
     """
     Profile-level background-check result.  One row per candidate, shared
     across every application they submit.
@@ -213,7 +209,6 @@ class CandidateVerification(models.Model):
         FAILED        = 'failed',        'Failed'
         MANUAL_REVIEW = 'manual_review', 'Manual Review'
 
-    id        = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     candidate = models.OneToOneField(
         User, on_delete=models.CASCADE, related_name='verification',
     )
@@ -241,9 +236,6 @@ class CandidateVerification(models.Model):
     )
     last_checked_at = models.DateTimeField(null=True, blank=True)
     provider_results = models.JSONField(default=dict, blank=True)
-
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         db_table = 'candidate_verifications'
@@ -326,7 +318,7 @@ class CandidateVerification(models.Model):
         ).hexdigest()
 
 
-class VerificationCheckLog(models.Model):
+class VerificationCheckLog(BaseModel):
     """
     Immutable audit row created every time a sub-check is run or skipped.
     Never delete these rows.
@@ -342,7 +334,6 @@ class VerificationCheckLog(models.Model):
         INCONCLUSIVE = 'inconclusive', 'Inconclusive'
         SKIPPED      = 'skipped',      'Skipped (cached)'
 
-    id           = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     verification = models.ForeignKey(
         CandidateVerification, on_delete=models.CASCADE, related_name='check_logs',
     )
@@ -358,7 +349,6 @@ class VerificationCheckLog(models.Model):
     )
     raw_response = models.JSONField(default=dict, blank=True)
     duration_ms  = models.PositiveIntegerField(default=0)
-    created_at   = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         db_table = 'candidate_verification_logs'
