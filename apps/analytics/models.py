@@ -369,3 +369,48 @@ class RecruiterPerformanceSnapshot(models.Model):
 
     def __str__(self):
         return f"RecruiterPerf {self.recruiter} {self.period_year}-{self.period_month:02d}"
+
+class BoardMemberProfile(models.Model):
+    """
+    Profile for Board-level users: funders, project managers, executives.
+    Minimal data — these users consume analytics and approve strategy,
+    they do not operate the ATS day-to-day.
+    """
+
+    class BoardRole(models.TextChoices):
+        FUNDER          = 'funder',          'Funder / Investor'
+        CHAIR           = 'chair',           'Board Chair'
+        PROJECT_MANAGER = 'project_manager', 'Overall Project Manager'
+        EXECUTIVE       = 'executive',       'Executive (C-Suite)'
+        NON_EXECUTIVE   = 'non_executive',   'Non-Executive Director'
+        ADVISOR         = 'advisor',         'Strategic Advisor'
+
+    id              = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user            = models.OneToOneField(
+        User, on_delete=models.CASCADE, related_name='board_profile'
+    )
+    board_role      = models.CharField(
+        max_length=30, choices=BoardRole.choices, default=BoardRole.NON_EXECUTIVE
+    )
+    organisation    = models.CharField(max_length=255, blank=True)  # company/fund they represent
+    title           = models.CharField(max_length=150, blank=True)  # formal job title
+    bio             = models.TextField(blank=True)
+    linkedin        = models.URLField(blank=True)
+
+    # Access control — which report types they should receive
+    receives_hiring_reports     = models.BooleanField(default=True)
+    receives_financial_reports  = models.BooleanField(default=True)
+    receives_diversity_reports  = models.BooleanField(default=False)
+    receives_workforce_reports  = models.BooleanField(default=False)
+
+    joined_board_at = models.DateField(null=True, blank=True)
+    is_active       = models.BooleanField(default=True)
+    created_at      = models.DateTimeField(auto_now_add=True)
+    updated_at      = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'analytics_board_member_profiles'
+        ordering = ['board_role', 'user__last_name']
+
+    def __str__(self):
+        return f"BoardProfile({self.user.email} — {self.get_board_role_display()})"

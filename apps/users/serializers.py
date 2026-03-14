@@ -23,7 +23,7 @@ class UserSerializer(serializers.ModelSerializer):
 class UserUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ["first_name", "last_name", "phone_number", "department"]
+        fields = ["first_name", "last_name", "phone_number", "department", "avatar_url"]
 
 
 class RegisterSerializer(serializers.Serializer):
@@ -32,8 +32,11 @@ class RegisterSerializer(serializers.Serializer):
     first_name = serializers.CharField(max_length=150)
     last_name = serializers.CharField(max_length=150)
     role = serializers.ChoiceField(
-        choices=[("candidate", "Candidate")],  # Public registration is candidate-only
-        default="candidate",
+        choices=[
+            (User.Role.CANDIDATE, "Candidate"),
+            (User.Role.RECRUITER, "Recruiter")
+        ], 
+        default=User.Role.CANDIDATE,
         required=False,
     )
 

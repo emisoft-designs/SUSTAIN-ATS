@@ -59,7 +59,7 @@ class AdminUserUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model  = User
         fields = [
-            'first_name', 'last_name', 'role',
+            'first_name', 'last_name', 'role', "avatar_url",
             'is_active', 'is_verified', 'department', 'phone_number',
         ]
 

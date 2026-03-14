@@ -21,17 +21,21 @@ Apps:
 from django.contrib import admin
 from django.urls import path, include
 from django.conf import settings
+from django.http import JsonResponse
 from django.conf.urls.static import static
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView, SpectacularRedocView
 
 API_V1 = 'api/v1/'
+
+def health_check(request):
+    return JsonResponse({"status": "ok"})
 
 urlpatterns = [
     # Admin
     path('admin/', admin.site.urls),
     
     # ── Admin Panel ───────────────────────────────────────────────────────
-    path(f'{API_V1}admin/',         include('apps.admin.urls',     namespace='admin')),
+    path(f'{API_V1}admin/',         include('apps.admins.urls',     namespace='admins')),
 
     # ── App routes ───────────────────────────────────────────────────────────
     path(f'{API_V1}accounts/',      include('apps.users.urls', namespace='users')),
@@ -62,6 +66,9 @@ urlpatterns = [
     path(f'{API_V1}schema/', SpectacularAPIView.as_view(), name='schema'),
     path(f'{API_V1}docs/', SpectacularSwaggerView.as_view(url_name='schema'), name='swagger-ui'),
     path(f'{API_V1}redoc/', SpectacularRedocView.as_view(url_name='schema'), name='redoc'),
+
+    # ── Health check ─────────────────────────────────────────────────────────────
+    path("api/v1/health/", health_check, name="health-check"),
 ]
 
 if settings.DEBUG:

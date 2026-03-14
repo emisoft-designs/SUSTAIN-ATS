@@ -19,80 +19,133 @@ class AuthService:
     """
 
     @staticmethod
-    def register(email: str, password: str, first_name: str, last_name: str, role: str = "candidate") -> dict:
+    def register(email: str, password: str, first_name: str, last_name: str, role: str = "candidate",
+                 email_confirm: bool = False) -> dict:
         """
         Register a new user:
         1. Create in Supabase Auth (handles email verification)
         2. Create Django Account with role + profile data (via user_metadata)
         3. Return Supabase session tokens
 
+        Universal registration — works for all roles.
+        email_confirm=False  →  public self-registration (Supabase sends confirmation email)
+        email_confirm=True   →  admin-created users (confirmed immediately, no email needed)
+        
+        Access control is the caller's responsibility — this method is role-agnostic.
+        
         Note: Supabase will send a confirmation email if email confirmation is
         enabled in your project (Project Settings → Auth → Email Confirmation).
         """
         supabase = get_supabase_client()
+        admin_client = get_supabase_admin_client()
+
         try:
-            response = supabase.auth.sign_up({
-                "email": email,
-                "password": password,
-                "options": {
-                    "data": {
-                        # Stored in Supabase user_metadata and embedded in JWT
+            if email_confirm:
+                # Admin path — use service_role key, skip email confirmation
+                response = admin_client.auth.admin.create_user({
+                    "email": email,
+                    "password": password,
+                    "email_confirm": True,
+                    "user_metadata": {
                         "first_name": first_name,
-                        "last_name": last_name,
-                        "role": role,
+                        "last_name":  last_name,
+                        "role":       role,
+                    },
+                })
+                supabase_uid = str(response.user.id)
+                session      = None
+            else:
+                response = supabase.auth.sign_up({
+                    "email": email,
+                    "password": password,
+                    "options": {
+                        "data": {
+                            # Stored in Supabase user_metadata and embedded in JWT
+                            "first_name": first_name,
+                            "last_name": last_name,
+                            "role": role,
+                        }
                     }
-                }
-            })
+                })
 
-            if not response.user:
-                raise ValueError("Registration failed — no user returned from Supabase.")
+                if not response.user:
+                    raise ValueError("Registration failed — no user returned.")
 
-            supabase_uid = str(response.user.id)
+                supabase_uid = str(response.user.id)
+                session      = response.session
 
             # Create Django Account immediately so it exists even before first API call
-            user, created = User.objects.get_or_create(
-                supabase_uid=supabase_uid,
-                defaults={
-                    "email": email,
-                    "first_name": first_name,
-                    "last_name": last_name,
-                    "role": role,
-                    "is_verified": False,
-                }
-            )
-            if not created and (user.first_name != first_name or user.last_name != last_name):
+            try:
+                user = User.objects.get(supabase_uid=supabase_uid)
+            except User.DoesNotExist:
+                user = User.objects.create_user(
+                    supabase_uid=supabase_uid,
+                    email= email,
+                    first_name= first_name,
+                    last_name= last_name,
+                    role= role,
+                    is_verified= email_confirm
+                )
+            
+            if user and (user.first_name != first_name or user.last_name != last_name):
                 user.first_name = first_name
                 user.last_name = last_name
                 user.save(update_fields=["first_name", "last_name", "updated_at"])
 
-            logger.info("user_registered", extra={"supabase_uid": supabase_uid, "email": email})
+            logger.info("user_registered", extra={
+                "supabase_uid": supabase_uid,
+                "email": email,
+                "role": role,
+                "path": "admin" if email_confirm else "public",
+            })
 
             result = {
                 "user": {
-                    "id": str(user.id),
-                    "supabase_uid": supabase_uid,
-                    "email": user.email,
-                    "first_name": user.first_name,
-                    "last_name": user.last_name,
-                    "role": user.role,
-                    "is_verified": user.is_verified,
+                    "id":               str(user.id),
+                    "supabase_uid":     supabase_uid,
+                    "email":            user.email,
+                    "first_name":       user.first_name,
+                    "last_name":        user.last_name,
+                    "role":             user.role,
+                    "is_verified":      user.is_verified,
                 },
-                "message": "Registration successful. Please check your email to confirm your account."
-                            if response.session is None else "Registration successful.",
             }
 
+            if email_confirm:
+                # Admin-created — no session, just confirm success
+                result["message"] = "User created successfully."
+            elif session:
+                # Public — email confirmation off, session returned immediately
+                result["message"]       = "Registration successful."
+                result["access_token"]  = session.access_token
+                result["refresh_token"] = session.refresh_token
+                result["token_type"]    = "bearer"
+                result["expires_in"]    = session.expires_in
+            else:
+                # Public — email confirmation on, no session yet
+                result["message"] = "Registration successful. Please check your email to confirm your account."
+
             # If email confirmation is off, a session is returned immediately
-            if response.session:
-                result["access_token"] = response.session.access_token
-                result["refresh_token"] = response.session.refresh_token
-                result["token_type"] = "bearer"
-                result["expires_in"] = response.session.expires_in
+            # if response.session:
+            #     result["access_token"] = response.session.access_token
+            #     result["refresh_token"] = response.session.refresh_token
+            #     result["token_type"] = "bearer"
+            #     result["expires_in"] = response.session.expires_in
 
             return result
 
+        except ValueError:
+            raise
+        
         except Exception as exc:
+            # Rollback Supabase entry if Django write failed (admin path only)
+            if email_confirm and 'supabase_uid' in locals():
+                try:
+                    admin_client.auth.admin.delete_user(supabase_uid)
+                    logger.warning("supabase_user_rolled_back", extra={"supabase_uid": supabase_uid})
+                except Exception:
+                    logger.critical("supabase_orphan_user", extra={"supabase_uid": supabase_uid})
             logger.error("registration_failed", extra={"email": email, "error": str(exc)})
-            # Surface Supabase error messages cleanly
             raise ValueError(AuthService._clean_supabase_error(str(exc)))
 
     @staticmethod
@@ -114,16 +167,17 @@ class AuthService:
 
             # Ensure Django user exists and is up to date
             supabase_uid = str(response.user.id)
-            user, _ = User.objects.get_or_create(
-                supabase_uid=supabase_uid,
-                defaults={
-                    "email": email,
-                    "first_name": response.user.user_metadata.get("first_name", ""),
-                    "last_name": response.user.user_metadata.get("last_name", ""),
-                    "role": response.user.user_metadata.get("role", User.Role.CANDIDATE),
-                }
-            )
-
+            try:
+                user = User.objects.get(supabase_uid=supabase_uid)
+            except User.DoesNotExist:
+                user = User.objects.create_user(
+                    supabase_uid=supabase_uid,
+                    email=email,
+                    first_name=response.user.user_metadata.get("first_name", ""),
+                    last_name=response.user.user_metadata.get("last_name", ""),
+                    role=response.user.user_metadata.get("role", User.Role.CANDIDATE),
+                )
+            
             # Mark email as verified if Supabase confirms it
             if response.user.email_confirmed_at and not user.is_verified:
                 user.is_verified = True
@@ -188,11 +242,6 @@ class AuthService:
         """
         supabase = get_supabase_client()
         try:
-            # Set the session on the client so sign_out revokes the right session
-            # supabase.auth.set_session(access_token, "")
-            # supabase.auth.sign_out()
-            # logger.info("user_logged_out")
-
             # sign_out with scope='global' revokes all sessions for the user.
             # Avoid set_session() with an empty refresh token — SDK v2 raises on invalid pairs.
             supabase.auth.admin  # no-op check that client is initialised
@@ -216,72 +265,63 @@ class AuthService:
             logger.warning("password_reset_failed", extra={"email": email, "error": str(exc)})
             raise ValueError(AuthService._clean_supabase_error(str(exc)))
 
-    @staticmethod
-    def admin_create_user(email: str, password: str, first_name: str, last_name: str, role: str) -> dict:
-        """
-        Admin creates a user directly (bypasses email confirmation).
-        Uses service_role key — only callable by admin/super_admin users.
-        """
-        admin_client = get_supabase_admin_client()
-        try:
-            response = admin_client.auth.admin.create_user({
-                "email": email,
-                "password": password,
-                "email_confirm": True,  # Skip email confirmation for admin-created users
-                "user_metadata": {
-                    "first_name": first_name,
-                    "last_name": last_name,
-                    "role": role,
-                }
-            })
+    # @staticmethod
+    # def admin_create_user(email: str, password: str, first_name: str, last_name: str, role: str) -> dict:
+    #     """
+    #     Admin creates a user directly (bypasses email confirmation).
+    #     Uses service_role key — only callable by admin/super_admin users.
+    #     """
+    #     admin_client = get_supabase_admin_client()
+    #     try:
+    #         response = admin_client.auth.admin.create_user({
+    #             "email": email,
+    #             "password": password,
+    #             "email_confirm": True,  # Skip email confirmation for admin-created users
+    #             "user_metadata": {
+    #                 "first_name": first_name,
+    #                 "last_name": last_name,
+    #                 "role": role,
+    #             }
+    #         })
 
-            supabase_uid = str(response.user.id)
-            # user, _ = User.objects.get_or_create(
-            #     supabase_uid=supabase_uid,
-            #     defaults={
-            #         "email": email,
-            #         "first_name": first_name,
-            #         "last_name": last_name,
-            #         "role": role,
-            #         "is_verified": True,
-            #     }
-            # )
+    #         supabase_uid = str(response.user.id)
+    #         try:
+    #             try:
+    #                 user = User.objects.get(supabase_uid=supabase_uid)
+    #             except User.DoesNotExist:
+    #                 user = User.objects.create_user(
+    #                     supabase_uid=supabase_uid,
+    #                     email= email,
+    #                     first_name= first_name,
+    #                     last_name= last_name,
+    #                     role= role,
+    #                     is_verified= True,
+    #                 )
 
-            try:
-                user, _ = User.objects.get_or_create(
-                    supabase_uid=supabase_uid,
-                    defaults={
-                        "email": email,
-                        "first_name": first_name,
-                        "last_name": last_name,
-                        "role": role,
-                        "is_verified": True,
-                    }
-                )
-            except Exception as django_exc:
-                # Django write failed — clean up orphaned Supabase user to maintain consistency
-                logger.error(
-                    "admin_create_user_django_failed_rolling_back_supabase",
-                    extra={"supabase_uid": supabase_uid, 
-                           "error": str(django_exc)}               
-                        )
-                try:
-                    admin_client.auth.admin.delete_user(supabase_uid)
-                except Exception:
-                    logger.critical(
-                        "supabase_orphan_user_cleanup_failed",
-                        extra={"supabase_uid": supabase_uid}
-                    )
-                    raise ValueError("User creation failed. Please try again.")
-                logger.info("admin_created_user", extra={"supabase_uid": supabase_uid, "role": role})
-                return {"id": str(user.id), "supabase_uid": supabase_uid, "email": email, "role": role}
+    #         except Exception as django_exc:
+    #             # Django write failed — clean up orphaned Supabase user to maintain consistency
+    #             logger.error(
+    #                 "admin_create_user_django_failed_rolling_back_supabase",
+    #                 extra={"supabase_uid": supabase_uid, 
+    #                        "error": str(django_exc)}               
+    #                     )
+    #             try:
+    #                 admin_client.auth.admin.delete_user(supabase_uid)
+    #             except Exception:
+    #                 logger.critical(
+    #                     "supabase_orphan_user_cleanup_failed",
+    #                     extra={"supabase_uid": supabase_uid}
+    #                 )
+    #                 raise ValueError("User creation failed. Please try again.")
+    #             logger.info("admin_created_user", extra={"supabase_uid": supabase_uid, "role": role})
+    #             return {"id": str(user.id), "supabase_uid": supabase_uid, "email": email, "role": role}
 
-            logger.info("admin_created_user", extra={"supabase_uid": supabase_uid, "role": role})
-            return {"id": str(user.id), "supabase_uid": supabase_uid, "email": email, "role": role}
+    #         logger.info("admin_created_user", extra={"supabase_uid": supabase_uid, "role": role})
+    #         return {"id": str(user.id), "supabase_uid": supabase_uid, "email": email, "role": role}
 
-        except Exception as exc:
-            logger.error("admin_create_user_failed", extra={"email": email, "error": str(exc)})
-            raise ValueError(AuthService._clean_supabase_error(str(exc)))
+    #     except Exception as exc:
+    #         logger.error("admin_create_user_failed", extra={"email": email, "error": str(exc)})
+    #         raise ValueError(AuthService._clean_supabase_error(str(exc)))
 
     @staticmethod
     def _clean_supabase_error(error_str: str) -> str:
@@ -297,4 +337,3 @@ class AuthService:
         # Return the last sentence of the error for generic cases
         parts = error_str.strip().rstrip(".").split(".")
         return parts[-1].strip() if parts else "An error occurred."
-

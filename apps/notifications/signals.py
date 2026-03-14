@@ -158,7 +158,7 @@ def on_reschedule_request(sender, instance, created, **kwargs):
 
 # ── Chat signals ───────────────────────────────────────────────────────────────
 
-@receiver(post_save, sender='chat.ChatMessage')
+@receiver(post_save, sender='chats.ChatMessage')
 def on_chat_message(sender, instance, created, **kwargs):
     if not created:
         return

@@ -43,7 +43,7 @@ from .serializers import (
     SystemConfigurationSerializer, SystemConfigurationWriteSerializer,
 )
 from .services import (
-    UserManagementService, AdminEmailService,
+    AdminUserService, AdminEmailService,
     AdminChatService, AdminNoteService, SystemConfigService,
 )
 
@@ -97,19 +97,17 @@ class AdminUserViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSet)
         if dept       := p.get('department'): qs = qs.filter(department__icontains=dept)
         return qs
 
-    def create(self, request, *args, **kwargs):
+    @action(detail=False, methods=["post"], url_path="create-user")
+    def create_user(self, request, *args, **kwargs):
+        """
+        POST /api/v1/admin/users/create-user/
+        Admin creates any internal user. Supabase + Django both get the entry.
+        """
         serializer = AdminUserCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
-            user = UserManagementService.create_user(
-                admin_user=request.user,
-                **serializer.validated_data,
-            )
-            return self.success_response(
-                data=AdminUserDetailSerializer(user).data,
-                message=f"User {user.email} created successfully.",
-                status_code=status.HTTP_201_CREATED,
-            )
+            result = AdminUserService.create_user(**serializer.validated_data)
+            return Response(result, status=status.HTTP_201_CREATED)
         except PermissionError as exc:
             return self.error_response(str(exc), status.HTTP_403_FORBIDDEN)
         except Exception as exc:
@@ -122,7 +120,7 @@ class AdminUserViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSet)
         serializer = AdminUserUpdateSerializer(target, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
         try:
-            user = UserManagementService.update_user(
+            user = AdminUserService.update_user(
                 admin_user=request.user,
                 target_user=target,
                 data=serializer.validated_data,
@@ -134,7 +132,7 @@ class AdminUserViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSet)
     def destroy(self, request, *args, **kwargs):
         target = self.get_object()
         try:
-            UserManagementService.delete_user(request.user, target)
+            AdminUserService.delete_user(request.user, target)
             return Response(status=status.HTTP_204_NO_CONTENT)
         except PermissionError as exc:
             return self.error_response(str(exc), status.HTTP_403_FORBIDDEN)
@@ -149,7 +147,7 @@ class AdminUserViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSet)
         if target == request.user:
             return self.error_response("You cannot suspend yourself.")
         try:
-            user = UserManagementService.suspend_user(request.user, target)
+            user = AdminUserService.deactivate_user(request.user, target)
             return self.success_response(
                 data=AdminUserDetailSerializer(user).data,
                 message=f"User {user.email} suspended.",
@@ -162,7 +160,7 @@ class AdminUserViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSet)
         """Re-activate a suspended user account."""
         target = self.get_object()
         try:
-            user = UserManagementService.activate_user(request.user, target)
+            user = AdminUserService.reactivate_user(request.user, target)
             return self.success_response(
                 data=AdminUserDetailSerializer(user).data,
                 message=f"User {user.email} activated.",
@@ -172,12 +170,15 @@ class AdminUserViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSet)
 
     @action(detail=True, methods=['post'], url_path='change-role')
     def change_role(self, request, pk=None):
-        """Change a user's platform role."""
+        """
+            Change a user's platform role.
+            PATCH /api/v1/admin/users/{id}/change-role/
+        """
         target     = self.get_object()
         serializer = AdminRoleChangeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
-            user = UserManagementService.change_role(
+            user = AdminUserService.change_role(
                 admin_user=request.user,
                 target_user=target,
                 new_role=serializer.validated_data['role'],

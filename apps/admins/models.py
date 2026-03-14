@@ -158,7 +158,7 @@ class AdminChatMessage(models.Model):
     read_at     = models.DateTimeField(null=True, blank=True)
     # Link to an existing chat room if available
     chat_room   = models.ForeignKey(
-        'chat.ChatRoom', on_delete=models.SET_NULL, null=True, blank=True,
+        'chats.ChatRoom', on_delete=models.SET_NULL, null=True, blank=True,
         related_name='admin_messages'
     )
     created_at  = models.DateTimeField(auto_now_add=True)

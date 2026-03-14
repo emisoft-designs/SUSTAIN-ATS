@@ -274,3 +274,37 @@ class MatchingAnalyticsSerializer(serializers.Serializer):
     avg_similarity      = serializers.FloatField()
     avg_ranking         = serializers.FloatField()
     by_recommendation   = serializers.DictField(child=serializers.IntegerField())
+
+
+# ─── Board Member Profile ─────────────────────────────────────────────────────
+
+class BoardMemberProfileSerializer(serializers.ModelSerializer):
+    user_email = serializers.CharField(source='user.email', read_only=True)
+    user_name  = serializers.SerializerMethodField()
+
+    class Meta:
+        from .models import BoardMemberProfile
+        model  = BoardMemberProfile
+        fields = [
+            'id', 'user', 'user_email', 'user_name',
+            'board_role', 'organisation', 'title', 'bio', 'linkedin',
+            'receives_hiring_reports', 'receives_financial_reports',
+            'receives_diversity_reports', 'receives_workforce_reports',
+            'joined_board_at', 'is_active', 'created_at', 'updated_at',
+        ]
+        read_only_fields = ['id', 'user', 'created_at', 'updated_at']
+
+    def get_user_name(self, obj):
+        return obj.user.get_full_name()
+
+
+class BoardMemberProfileUpdateSerializer(serializers.ModelSerializer):
+    class Meta:
+        from .models import BoardMemberProfile
+        model  = BoardMemberProfile
+        fields = [
+            'board_role', 'organisation', 'title', 'bio', 'linkedin',
+            'receives_hiring_reports', 'receives_financial_reports',
+            'receives_diversity_reports', 'receives_workforce_reports',
+            'joined_board_at',
+        ]

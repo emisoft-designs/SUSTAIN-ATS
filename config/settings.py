@@ -53,7 +53,7 @@ LOG_DIR = BASE_DIR / "logs"
 LOG_DIR.mkdir(exist_ok=True)
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
 DEBUG = os.getenv("DEBUG", False)
-ALLOWED_HOSTS = list(os.getenv("ALLOWED_HOSTS", ["*"]))
+ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS").split(",")
 
 DJANGO_APPS = [
     "django.contrib.admin",
@@ -207,8 +207,8 @@ EMAIL_HOST       = 'smtp.sendgrid.net'        # or SES, Mailgun, etc.
 EMAIL_PORT       = 587
 EMAIL_USE_TLS    = True
 EMAIL_HOST_USER  = 'apikey'
-EMAIL_HOST_PASSWORD = 'your-sendgrid-api-key'
-DEFAULT_FROM_EMAIL  = 'noreply@yourplatform.com'
+EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
+DEFAULT_FROM_EMAIL  = os.getenv('DEFAULT_FROM_EMAIL', 'noreply@sustain.com')
 
 # ── Web Push (VAPID) ──────────────────────────────────────────────────────────
 # Generate with: python -c "from py_vapid import Vapid; v=Vapid(); v.generate_keys(); print(v.private_pem().decode())"
@@ -238,6 +238,7 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
         # Our custom authenticator verifies Supabase JWTs and returns a Django user
         "apps.users.authentication.SupabaseJWTAuthentication",
+        # 'rest_framework.authentication.SessionAuthentication',
     ),
     "DEFAULT_PERMISSION_CLASSES": (
         "rest_framework.permissions.IsAuthenticated",
@@ -273,8 +274,8 @@ CELERY_BEAT_SCHEDULE = BEAT_SCHEDULE
 # ---------------------------------------------------------------------------
 CACHES = {
     'default': {
-        'BACKEND': 'django_redis.cache.RedisCache', # or 'django.core.cache.backends.redis.RedisCache',
-        'LOCATION': 'redis://localhost:6379/2', # or 'redis://redis:6379/1',
+        'BACKEND': 'django_redis.cache.RedisCache',
+        'LOCATION': 'redis://localhost:6379/2' if DEBUG else os.getenv('REDIS_URL', 'redis://localhost:6379/2'),
         'OPTIONS': {'CLIENT_CLASS': 'django_redis.client.DefaultClient'},
         'TIMEOUT': 300,
     }
@@ -287,7 +288,7 @@ CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
         "CONFIG": {
-            "hosts": [os.getenv("REDIS_URL", default="redis://localhost:6379/2")] # or 'hosts': [('redis', 6379)],
+            "hosts": [os.getenv("REDIS_URL", 'redis://localhost:6379/2' if DEBUG else "redis://redis:6379/2")]
         },
     }
 }
@@ -295,10 +296,57 @@ CHANNEL_LAYERS = {
 # ---------------------------------------------------------------------------
 # CORS
 # ---------------------------------------------------------------------------
+# ── Cookie-based auth settings ────────────────────────────────────────────────
+# These control the httpOnly cookies set by LoginView / RegisterView.
+
+# True in production (requires HTTPS), False in local dev (allows HTTP)
+COOKIE_SECURE   = not DEBUG
+
+# "Lax"    — safe default: cookies sent on same-site + top-level cross-site nav
+# "Strict" — most secure: cookies only sent on same-site requests
+# "None"   — required if your frontend is on a different domain (must also set COOKIE_SECURE=True)
+COOKIE_SAMESITE = "Lax"
+
+# None   = cookie scoped to current domain only  (e.g. api.yourdomain.com)
+# ".yourdomain.com" = shared across all subdomains (api + app + www)
+COOKIE_DOMAIN   = None
+
+# Cookie names — change only if you have a naming conflict
+ACCESS_TOKEN_COOKIE  = "access_token"
+REFRESH_TOKEN_COOKIE = "refresh_token"
+
+# Lifetimes must match your Supabase project settings:
+# Supabase Dashboard → Project Settings → Auth → JWT expiry
+ACCESS_TOKEN_LIFETIME_SECONDS  = 3600           # 1 hour
+REFRESH_TOKEN_LIFETIME_SECONDS = 60 * 60 * 24 * 7  # 7 days
+
+
+# ── CSRF — important when using cookies ──────────────────────────────────────
+# Your API uses Supabase JWT auth (stateless), NOT Django session auth,
+# so CSRF is not required for API endpoints. However, if you ever use
+# SessionAuthentication alongside cookie auth, re-enable CSRF enforcement.
+#
+# For a pure JWT + cookie setup, the SameSite=Lax flag on the cookie
+# provides equivalent CSRF protection for browser clients.
+#
+# If your frontend is on a different domain (SameSite=None), you MUST
+# add CSRF protection — the simplest option is to require a custom header
+# (e.g. X-Requested-With: XMLHttpRequest) which browsers won't send cross-site.
+
+# ── CORS — must allow credentials for cookies to be sent ─────────────────────
+# Add this alongside your existing CORS settings:
+CORS_ALLOW_CREDENTIALS = True   # already set in your settings — confirm it's True
+
+# Your CORS_ALLOWED_ORIGINS must list explicit origins (not "*") when
+# CORS_ALLOW_CREDENTIALS = True. Wildcard + credentials is blocked by browsers.
+# Example:
+# CORS_ALLOWED_ORIGINS = [
+#     "http://localhost:3000",     # local dev frontend
+#     "https://app.yourdomain.com", # production frontend
+# ]
 cors_env = os.getenv("CORS_ALLOWED_ORIGINS", "")
 CORS_ALLOWED_ORIGINS = [origin.strip() for origin in cors_env.split(",") if origin.strip()]
 
-CORS_ALLOW_CREDENTIALS = True
 
 # ---------------------------------------------------------------------------
 # API Docs (drf-spectacular)

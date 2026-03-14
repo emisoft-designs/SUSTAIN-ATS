@@ -131,12 +131,11 @@ class LiveInterview(BaseModel):
         return self.final_score
 
 
-class InterviewAvailabilitySlot(models.Model):
+class InterviewAvailabilitySlot(BaseModel):
     """
     Date/time slots proposed by the interview team.
     Candidates select from these slots.
     """
-    id           = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     interview    = models.ForeignKey(LiveInterview, on_delete=models.CASCADE, related_name='availability_slots')
     start_time   = models.DateTimeField()
     end_time     = models.DateTimeField()
@@ -149,7 +148,7 @@ class InterviewAvailabilitySlot(models.Model):
         ordering = ['start_time']
 
 
-class InterviewPanelist(models.Model):
+class InterviewPanelist(BaseModel):
     """Human interviewers assigned to a live interview."""
     interview = models.ForeignKey(LiveInterview, on_delete=models.CASCADE, related_name='panelists')
     user      = models.ForeignKey(User, on_delete=models.CASCADE)
@@ -176,3 +175,36 @@ class InterviewRescheduleRequest(BaseModel):
     
     class Meta:
         db_table = 'interview_reschedule_requests'
+
+
+class InterviewerProfile(BaseModel):
+    """Extended profile for users with the interviewer role."""
+
+    class ExpertiseArea(models.TextChoices):
+        TECHNICAL   = 'technical',   'Technical'
+        BEHAVIORAL  = 'behavioral',  'Behavioral'
+        CULTURAL    = 'cultural',    'Cultural Fit'
+        DOMAIN      = 'domain',      'Domain Expert'
+        LEADERSHIP  = 'leadership',  'Leadership'
+        GENERAL     = 'general',     'General'
+
+    user                 = models.OneToOneField(
+        User, on_delete=models.CASCADE, related_name='interviewer_profile'
+    )
+    department           = models.CharField(max_length=100, blank=True)
+    expertise_areas      = models.JSONField(default=list, blank=True)
+    # e.g. ["Python", "System Design", "Leadership"]
+    specialisations      = models.JSONField(default=list, blank=True)
+    years_of_experience  = models.PositiveIntegerField(default=0)
+    max_interviews_per_week = models.PositiveIntegerField(default=5)
+    is_available         = models.BooleanField(default=True)
+    bio                  = models.TextField(blank=True)
+    linkedin             = models.URLField(blank=True)
+    total_interviews_conducted = models.PositiveIntegerField(default=0)
+    avg_score_given      = models.FloatField(default=0)  # rolling avg of scores submitted
+   
+    class Meta:
+        db_table = 'interviewer_profiles'
+
+    def __str__(self):
+        return f"InterviewerProfile({self.user.email})"

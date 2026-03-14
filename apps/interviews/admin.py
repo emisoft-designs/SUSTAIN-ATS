@@ -4,7 +4,8 @@ apps/interviews/admin.py
 from django.contrib import admin
 from .models import (
     InterviewProcess, QuestionBank, WrittenAssessment,
-    LiveInterview, InterviewPanelist, InterviewRescheduleRequest,
+    LiveInterview, InterviewPanelist, InterviewRescheduleRequest, 
+    InterviewerProfile
 )
 
 
@@ -33,3 +34,12 @@ class LiveInterviewAdmin(admin.ModelAdmin):
 class RescheduleRequestAdmin(admin.ModelAdmin):
     list_display  = ['interview', 'requested_by', 'status', 'created_at']
     list_filter   = ['status']
+
+
+@admin.register(InterviewerProfile)
+class InterviewerProfileAdmin(admin.ModelAdmin):
+    list_display  = ['user', 'department', 'is_available', 'years_of_experience',
+                     'total_interviews_conducted', 'avg_score_given', 'created_at']
+    list_filter   = ['is_available', 'department']
+    search_fields = ['user__email', 'user__first_name', 'user__last_name']
+    readonly_fields = ['total_interviews_conducted', 'avg_score_given', 'created_at', 'updated_at']

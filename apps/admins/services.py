@@ -12,10 +12,9 @@ import logging
 import uuid
 from typing import Optional
 
-from django.contrib.auth import get_user_model
-from django.core.mail import send_mail, EmailMultiAlternatives
-from django.template import Template, Context
-from django.utils import timezone
+from django.contrib.auth import get_user_model 
+from django.template import Template, Context 
+from apps.users.services import AuthService
 
 from .models import (
     AdminEmailTemplate, AdminEmailLog, AdminChatMessage,
@@ -26,46 +25,51 @@ User = get_user_model()
 logger = logging.getLogger('apps.admin_app')
 
 
+INTERNAL_ROLES = {
+    User.Role.RECRUITER,
+    User.Role.INTERVIEWER,
+    User.Role.BOARD,
+    User.Role.ADMIN,
+    User.Role.SUPER_ADMIN,
+}
+
+
 # ── User Management ───────────────────────────────────────────────────────────
 
-class UserManagementService:
-
+class AdminUserService:
+    """
+    Handles all user management operations performed by admins.
+    Delegates auth/account creation to AuthService.
+    All methods here require the caller to have already verified admin permissions.
+    """
     # Roles that only a super_admin may assign
     SUPER_ADMIN_ONLY_ROLES = {'super_admin', 'admin', 'board'}
 
     @classmethod
-    def create_user(cls, admin_user, email: str, first_name: str, last_name: str,
-                    role: str, password: str, department: str = '') -> User:
-        """Create a new user via Supabase Auth + Django Account."""
+    def create_user(cls, admin_user, email: str, password: str, first_name: str,
+                    last_name: str, role: str, department: str = "") -> dict:
+        """
+        Admin creates an internal user account.
+        - Supabase Auth entry created immediately (email_confirm=True)
+        - Django profile created and pre-verified
+        - Works for all roles including admin and super_admin
+        """
         cls._check_role_permission(admin_user, role)
 
-        from apps.users.supabase_client import get_supabase_admin_client
-        client = get_supabase_admin_client()
-
-        # Create in Supabase Auth
-        res = client.auth.admin.create_user({
-            'email':    email,
-            'password': password,
-            'email_confirm': True,
-            'user_metadata': {
-                'first_name': first_name,
-                'last_name':  last_name,
-                'role':       role,
-            },
-        })
-        supabase_uid = res.user.id if res.user else None
-
-        user = User.objects.create(
-            supabase_uid = supabase_uid,
-            email        = email,
-            first_name   = first_name,
-            last_name    = last_name,
-            role         = role,
-            department   = department,
-            is_active    = True,
-            is_verified  = True,
-            password     = '!',
+        result = AuthService.register(
+            email=email,
+            password=password,
+            first_name=first_name,
+            last_name=last_name,
+            role=role,
+            email_confirm=True,         # admin-created = pre-confirmed
         )
+
+        # Update department if supplied — register() doesn't handle this field
+        if department:
+            User.objects.filter(supabase_uid=result["user"]["supabase_uid"]).update(
+                department=department
+            )
 
         # Audit log
         from apps.analytics.services import AuditService
@@ -74,30 +78,32 @@ class UserManagementService:
             action='user.admin_created',
             category='user',
             resource_type='User',
-            resource_id=user.id,
+            resource_id=result["user"]["id"],
             details={'email': email, 'role': role, 'created_by': str(admin_user.id)},
         )
 
         # Notify the new user
         from apps.notifications.tasks import send_notification
         send_notification.delay(
-            user_id=str(user.id),
+            user_id=str(result['user']['id']),
             notification_type='account_created',
             title='Welcome to the Platform',
             message=f'Your account has been created with the role: {role}.',
             data={'role': role},
         )
-        return user
+        return result
 
     @classmethod
-    def update_user(cls, admin_user, target_user: User, data: dict) -> User:
-        role = data.get('role')
+    def update_user(cls, admin_user, target_user, validated_data: dict):
+        """Update user profile fields. Role changes handled separately."""
+        role = validated_data.get('role')
         if role:
             cls._check_role_permission(admin_user, role)
 
-        for field, value in data.items():
-            setattr(target_user, field, value)
+        for attr, value in validated_data.items():
+            setattr(target_user, attr, value)
         target_user.save()
+
 
         from apps.analytics.services import AuditService
         AuditService.log(
@@ -106,17 +112,23 @@ class UserManagementService:
             category='user',
             resource_type='User',
             resource_id=target_user.id,
-            details={'changes': data},
+            details={'changes': validated_data},
         )
         return target_user
 
     @classmethod
-    def change_role(cls, admin_user, target_user: User, new_role: str, reason: str = '') -> User:
+    def change_role(cls, admin_user, target_user, new_role: str, reason: str = "") -> None:
+        """
+        Change a user's role. Signal in users/signals.py handles
+        creating the new role profile automatically.
+        Stamps _old_role so the signal knows what changed.
+        """
         cls._check_role_permission(admin_user, new_role)
+
         old_role = target_user.role
         target_user.role = new_role
-        target_user.save(update_fields=['role', 'updated_at'])
-
+        target_user.save(update_fields=["role", "updated_at"])
+        
         from apps.analytics.services import AuditService
         AuditService.log(
             actor=admin_user,
@@ -137,10 +149,13 @@ class UserManagementService:
         )
         return target_user
 
-    @classmethod
-    def suspend_user(cls, admin_user, target_user: User) -> User:
+    @staticmethod
+    def deactivate_user(cls, admin_user, target_user) -> None:
+
+        cls._check_role_permission(admin_user, target_user.role)
+        
         target_user.is_active = False
-        target_user.save(update_fields=['is_active', 'updated_at'])
+        target_user.save(update_fields=["is_active", "updated_at"])
 
         # Revoke Supabase session
         try:
@@ -164,9 +179,10 @@ class UserManagementService:
         return target_user
 
     @classmethod
-    def activate_user(cls, admin_user, target_user: User) -> User:
+    def reactivate_user(cls, admin_user, target_user) -> None:
+        cls._check_role_permission(admin_user, target_user.role)
         target_user.is_active = True
-        target_user.save(update_fields=['is_active', 'updated_at'])
+        target_user.save(update_fields=["is_active", "updated_at"])
 
         from apps.analytics.services import AuditService
         AuditService.log(
@@ -177,7 +193,7 @@ class UserManagementService:
             resource_id=target_user.id,
         )
         return target_user
-
+    
     @classmethod
     def delete_user(cls, admin_user, target_user: User):
         """Hard delete — removes from Supabase Auth and Django."""
@@ -208,11 +224,198 @@ class UserManagementService:
 
     @staticmethod
     def _check_role_permission(admin_user, role: str):
-        restricted = UserManagementService.SUPER_ADMIN_ONLY_ROLES
+        restricted = AdminUserService.SUPER_ADMIN_ONLY_ROLES
         if role in restricted and admin_user.role != User.Role.SUPER_ADMIN:
             raise PermissionError(
                 f"Only super admins can assign the '{role}' role."
             )
+
+
+# class UserManagementService:
+
+#     # Roles that only a super_admin may assign
+#     SUPER_ADMIN_ONLY_ROLES = {'super_admin', 'admin', 'board'}
+
+#     @classmethod
+#     def create_user(cls, admin_user, email: str, first_name: str, last_name: str,
+#                     role: str, password: str, department: str = '') -> User:
+#         """Create a new user via Supabase Auth + Django Account."""
+#         cls._check_role_permission(admin_user, role)
+
+#         from apps.users.supabase_client import get_supabase_admin_client
+#         client = get_supabase_admin_client()
+
+#         # Create in Supabase Auth
+#         res = client.auth.admin.create_user({
+#             'email':    email,
+#             'password': password,
+#             'email_confirm': True,
+#             'user_metadata': {
+#                 'first_name': first_name,
+#                 'last_name':  last_name,
+#                 'role':       role,
+#             },
+#         })
+#         supabase_uid = res.user.id if res.user else None
+
+#         user = User.objects.create_user(
+#             supabase_uid = supabase_uid,
+#             email        = email,
+#             first_name   = first_name,
+#             last_name    = last_name,
+#             role         = role,
+#             department   = department,
+#             is_active    = True,
+#             is_verified  = True,
+#             password     = '!',
+#         )
+
+#         # Audit log
+#         from apps.analytics.services import AuditService
+#         AuditService.log(
+#             actor=admin_user,
+#             action='user.admin_created',
+#             category='user',
+#             resource_type='User',
+#             resource_id=user.id,
+#             details={'email': email, 'role': role, 'created_by': str(admin_user.id)},
+#         )
+
+#         # Notify the new user
+#         from apps.notifications.tasks import send_notification
+#         send_notification.delay(
+#             user_id=str(user.id),
+#             notification_type='account_created',
+#             title='Welcome to the Platform',
+#             message=f'Your account has been created with the role: {role}.',
+#             data={'role': role},
+#         )
+#         return user
+
+#     @classmethod
+#     def update_user(cls, admin_user, target_user: User, data: dict) -> User:
+#         role = data.get('role')
+#         if role:
+#             cls._check_role_permission(admin_user, role)
+
+#         for field, value in data.items():
+#             setattr(target_user, field, value)
+#         target_user.save()
+
+#         from apps.analytics.services import AuditService
+#         AuditService.log(
+#             actor=admin_user,
+#             action='user.admin_updated',
+#             category='user',
+#             resource_type='User',
+#             resource_id=target_user.id,
+#             details={'changes': data},
+#         )
+#         return target_user
+
+#     @classmethod
+#     def change_role(cls, admin_user, target_user: User, new_role: str, reason: str = '') -> User:
+#         cls._check_role_permission(admin_user, new_role)
+#         old_role = target_user.role
+#         target_user.role = new_role
+#         target_user.save(update_fields=['role', 'updated_at'])
+
+#         from apps.analytics.services import AuditService
+#         AuditService.log(
+#             actor=admin_user,
+#             action='user.role_updated',
+#             category='permission',
+#             resource_type='User',
+#             resource_id=target_user.id,
+#             details={'old_role': old_role, 'new_role': new_role, 'reason': reason},
+#         )
+
+#         from apps.notifications.tasks import send_notification
+#         send_notification.delay(
+#             user_id=str(target_user.id),
+#             notification_type='role_changed',
+#             title='Your Role Has Been Updated',
+#             message=f'Your platform role has been changed from {old_role} to {new_role}.',
+#             data={'old_role': old_role, 'new_role': new_role},
+#         )
+#         return target_user
+
+#     @classmethod
+#     def suspend_user(cls, admin_user, target_user: User) -> User:
+#         target_user.is_active = False
+#         target_user.save(update_fields=['is_active', 'updated_at'])
+
+#         # Revoke Supabase session
+#         try:
+#             from apps.users.supabase_client import get_supabase_admin_client
+#             client = get_supabase_admin_client()
+#             if target_user.supabase_uid:
+#                 client.auth.admin.update_user_by_id(
+#                     str(target_user.supabase_uid), {'ban_duration': 'none'}
+#                 )
+#         except Exception as exc:
+#             logger.warning(f"Supabase suspend failed for {target_user.id}: {exc}")
+
+#         from apps.analytics.services import AuditService
+#         AuditService.log(
+#             actor=admin_user,
+#             action='user.suspended',
+#             category='user',
+#             resource_type='User',
+#             resource_id=target_user.id,
+#         )
+#         return target_user
+
+#     @classmethod
+#     def activate_user(cls, admin_user, target_user: User) -> User:
+#         target_user.is_active = True
+#         target_user.save(update_fields=['is_active', 'updated_at'])
+
+#         from apps.analytics.services import AuditService
+#         AuditService.log(
+#             actor=admin_user,
+#             action='user.activated',
+#             category='user',
+#             resource_type='User',
+#             resource_id=target_user.id,
+#         )
+#         return target_user
+
+#     @classmethod
+#     def delete_user(cls, admin_user, target_user: User):
+#         """Hard delete — removes from Supabase Auth and Django."""
+#         if admin_user.role != User.Role.SUPER_ADMIN:
+#             raise PermissionError("Only super admins can permanently delete users.")
+
+#         email = target_user.email
+#         uid   = target_user.supabase_uid
+
+#         try:
+#             from apps.users.supabase_client import get_supabase_admin_client
+#             client = get_supabase_admin_client()
+#             if uid:
+#                 client.auth.admin.delete_user(str(uid))
+#         except Exception as exc:
+#             logger.warning(f"Supabase delete failed for {target_user.id}: {exc}")
+
+#         from apps.analytics.services import AuditService
+#         AuditService.log(
+#             actor=admin_user,
+#             action='user.deleted',
+#             category='user',
+#             resource_type='User',
+#             resource_id=target_user.id,
+#             details={'email': email},
+#         )
+#         target_user.delete()
+
+#     @staticmethod
+#     def _check_role_permission(admin_user, role: str):
+#         restricted = UserManagementService.SUPER_ADMIN_ONLY_ROLES
+#         if role in restricted and admin_user.role != User.Role.SUPER_ADMIN:
+#             raise PermissionError(
+#                 f"Only super admins can assign the '{role}' role."
+#             )
 
 
 # ── Email Service ─────────────────────────────────────────────────────────────

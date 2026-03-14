@@ -5,6 +5,7 @@ from rest_framework import serializers
 from .models import (
     InterviewProcess, QuestionBank, WrittenAssessment, WrittenAssessmentAnswer,
     LiveInterview, InterviewAvailabilitySlot, InterviewPanelist, InterviewRescheduleRequest,
+    InterviewerProfile,
 )
 
 
@@ -97,3 +98,34 @@ class HumanScoreSerializer(serializers.Serializer):
 
 class SlotSelectionSerializer(serializers.Serializer):
     slot_id = serializers.UUIDField()
+
+
+class InterviewerProfileSerializer(serializers.ModelSerializer):
+    user_email    = serializers.CharField(source='user.email', read_only=True)
+    user_name     = serializers.SerializerMethodField()
+
+    class Meta:
+        model  = InterviewerProfile
+        fields = [
+            'id', 'user', 'user_email', 'user_name',
+            'department', 'expertise_areas', 'specialisations',
+            'years_of_experience', 'max_interviews_per_week',
+            'is_available', 'bio', 'linkedin',
+            'total_interviews_conducted', 'avg_score_given',
+            'created_at', 'updated_at',
+        ]
+        read_only_fields = ['id', 'user', 'total_interviews_conducted',
+                            'avg_score_given', 'created_at', 'updated_at']
+
+    def get_user_name(self, obj):
+        return obj.user.get_full_name()
+
+
+class InterviewerProfileUpdateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model  = InterviewerProfile
+        fields = [
+            'department', 'expertise_areas', 'specialisations',
+            'years_of_experience', 'max_interviews_per_week',
+            'is_available', 'bio', 'linkedin',
+        ]

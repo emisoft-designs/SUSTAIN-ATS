@@ -14,12 +14,14 @@ from core.permissions import IsInterviewer, IsInternalStaff, IsCandidate, IsRecr
 from .models import (
     InterviewProcess, QuestionBank, WrittenAssessment,
     LiveInterview, InterviewAvailabilitySlot, InterviewRescheduleRequest,
+    InterviewerProfile,
 )
 from .serializers import (
     InterviewProcessSerializer, QuestionBankSerializer, QuestionSelectionSerializer,
     WrittenAssessmentSerializer, LiveInterviewSerializer,
     InterviewAvailabilitySlotSerializer, RescheduleRequestSerializer,
     HumanScoreSerializer, SlotSelectionSerializer,
+    InterviewerProfileSerializer, InterviewerProfileUpdateSerializer,
 )
 from .services import InterviewService
 
@@ -198,3 +200,41 @@ class WrittenAssessmentViewSet(LoggingMixin, ActionResponseMixin, viewsets.ReadO
         except Exception as exc:
             logger.error(f"Assessment submission failed: {exc}", exc_info=True)
             return self.error_response("Failed to submit assessment.")
+    
+
+class InterviewerProfileViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSet):
+    """
+    GET    /api/v1/interviews/interviewer-profiles/        — admin: list all
+    GET    /api/v1/interviews/interviewer-profiles/me/     — interviewer: own profile
+    PATCH  /api/v1/interviews/interviewer-profiles/me/     — interviewer: update own
+    GET    /api/v1/interviews/interviewer-profiles/{id}/   — admin: detail
+    """
+    queryset           = InterviewerProfile.objects.select_related('user').all()
+    serializer_class   = InterviewerProfileSerializer
+    permission_classes = [IsAuthenticated, IsInternalStaff]
+
+    def get_serializer_class(self):
+        if self.action in ('update', 'partial_update', 'update_me'):
+            return InterviewerProfileUpdateSerializer
+        return InterviewerProfileSerializer
+
+    def get_permissions(self):
+        if self.action in ('me', 'update_me'):
+            return [IsAuthenticated()]
+        return super().get_permissions()
+
+    @action(detail=False, methods=['get', 'patch'], url_path='me')
+    def me(self, request):
+        """Interviewer reads or updates their own profile."""
+        profile, _ = InterviewerProfile.objects.get_or_create(user=request.user)
+        if request.method == 'GET':
+            return Response(InterviewerProfileSerializer(profile).data)
+        serializer = InterviewerProfileUpdateSerializer(
+            profile, data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return self.success_response(
+            data=InterviewerProfileSerializer(profile).data,
+            message='Profile updated.',
+        )

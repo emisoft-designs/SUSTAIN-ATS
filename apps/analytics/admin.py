@@ -6,8 +6,9 @@ from django.utils.html import format_html
 from .models import (
     AuditLog, SystemHealthSnapshot, PlatformStatsSnapshot,
     HiringMetricsSnapshot, WorkforceSnapshot, DiversitySnapshot,
-    FinancialPeriod, BoardReport, RecruiterPerformanceSnapshot,
-)
+    FinancialPeriod, BoardReport, RecruiterPerformanceSnapshot, 
+    BoardMemberProfile,
+) 
 
 
 @admin.register(AuditLog)
@@ -109,3 +110,11 @@ class RecruiterPerformanceSnapshotAdmin(admin.ModelAdmin):
     search_fields = ['recruiter__email', 'recruiter__first_name', 'recruiter__last_name']
     raw_id_fields = ['recruiter']
     ordering      = ['-period_year', '-period_month', '-performance_score']
+
+
+@admin.register(BoardMemberProfile)
+class BoardMemberProfileAdmin(admin.ModelAdmin):
+    list_display  = ['user', 'board_role', 'organisation', 'title', 'is_active', 'joined_board_at']
+    list_filter   = ['board_role', 'is_active']
+    search_fields = ['user__email', 'user__first_name', 'user__last_name', 'organisation']
+    raw_id_fields = ['user']
