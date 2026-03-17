@@ -11,6 +11,16 @@ Supabase Python SDK wraps the REST API. We use it for:
 
 We do NOT use it for database access — Django ORM + psycopg2 handles that
 directly via the DATABASE_URL connection string to Supabase Postgres.
+
+Clients
+───────
+get_supabase_client()        — anon key; used for public auth operations
+                               (sign_up, sign_in, send password reset email)
+get_supabase_admin_client()  — service_role key; used for privileged operations
+                               (create/delete/update users bypassing RLS)
+
+Both are singletons (lru_cache).  Call invalidate_supabase_clients() to force
+re-initialisation after key rotation or network recovery.
 """
 
 import logging
@@ -24,15 +34,14 @@ logger = logging.getLogger(__name__)
 def get_supabase_client():
     """
     Returns the public Supabase client (anon key).
-    Call invalidate_supabase_clients() to force re-initialisation (e.g., key rotation).
-    Used for sign-up and login — standard user-facing auth.
+    Used for sign-up, login, sending password reset emails, and verifying OTPs.
     Cached at module level so the client is created only once.
     """
     try:
         from supabase import create_client, Client
         client: Client = create_client(
-            supabase_key=settings.SUPABASE_URL,
-            supabase_url=settings.SUPABASE_ANON_KEY,
+            supabase_url=settings.SUPABASE_URL,
+            supabase_key=settings.SUPABASE_ANON_KEY,
         )
         logger.debug("supabase_client_initialized")
         return client
@@ -46,17 +55,24 @@ def get_supabase_admin_client():
     """
     Returns the privileged Supabase admin client (service_role key).
     Used for:
-      - Admin creating users on behalf of other roles (recruiter, interviewer)
+      - Creating/deleting users server-side (bypasses email confirmation)
+      - Updating user passwords server-side (password reset confirmation)
       - Looking up users by ID without a session
-      - Deleting users from Supabase Auth
 
     IMPORTANT: Never expose the service_role key to clients. Only use server-side.
+    Requires SUPABASE_SERVICE_ROLE_KEY in settings/environment.
     """
     try:
         from supabase import create_client, Client
+        service_role_key = settings.SUPABASE_SERVICE_ROLE_KEY
+        if not service_role_key:
+            raise ValueError(
+                "SUPABASE_SERVICE_ROLE_KEY is not set. "
+                "Add it to your .env file (Project Settings → API → service_role key)."
+            )
         client: Client = create_client(
             supabase_url=settings.SUPABASE_URL,
-            supabase_key=settings.SUPABASE_ANON_KEY,
+            supabase_key=service_role_key,
         )
         logger.debug("supabase_admin_client_initialized")
         return client
@@ -64,8 +80,9 @@ def get_supabase_admin_client():
         logger.critical("supabase_admin_client_init_failed", extra={"error": str(exc)})
         raise
 
+
 def invalidate_supabase_clients() -> None:
-   """Clear cached clients — call after key rotation or connectivity recovery."""
-   get_supabase_client.cache_clear()
-   get_supabase_admin_client.cache_clear()
-   logger.info("supabase_clients_cache_cleared")
+    """Clear cached clients — call after key rotation or connectivity recovery."""
+    get_supabase_client.cache_clear()
+    get_supabase_admin_client.cache_clear()
+    logger.info("supabase_clients_cache_cleared")

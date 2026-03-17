@@ -254,6 +254,39 @@ class TokenRefreshSerializer(serializers.Serializer):
 class PasswordResetSerializer(serializers.Serializer):
     email = serializers.EmailField()
 
+    def validate_email(self, value: str) -> str:
+        return value.lower().strip()
+
+
+class PasswordResetConfirmSerializer(serializers.Serializer):
+    """
+    Confirms a password reset after the user clicks the Supabase email link.
+
+    Provide exactly one token field:
+      access_token  — for implicit flow (token from URL fragment  #access_token=...)
+      token_hash    — for PKCE flow    (token from URL query string ?token_hash=...)
+
+    new_password must meet the same strength requirements configured in Supabase
+    (by default: minimum 6 characters; here we enforce 8 for extra safety).
+    """
+    access_token = serializers.CharField(required=False, allow_blank=True, write_only=True)
+    token_hash   = serializers.CharField(required=False, allow_blank=True, write_only=True)
+    new_password = serializers.CharField(min_length=8, write_only=True)
+
+    def validate(self, data: dict) -> dict:
+        has_access_token = bool(data.get("access_token", "").strip())
+        has_token_hash   = bool(data.get("token_hash",   "").strip())
+        if not has_access_token and not has_token_hash:
+            raise serializers.ValidationError(
+                "Provide either 'access_token' (implicit flow) "
+                "or 'token_hash' (PKCE flow)."
+            )
+        if has_access_token and has_token_hash:
+            raise serializers.ValidationError(
+                "Provide only one of 'access_token' or 'token_hash', not both."
+            )
+        return data
+
 
 class AdminCreateUserSerializer(serializers.Serializer):
     """

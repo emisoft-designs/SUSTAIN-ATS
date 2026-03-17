@@ -234,6 +234,25 @@ SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")  # secret! ne
 SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET")
 
 # ---------------------------------------------------------------------------
+# Frontend / Password Reset
+# ---------------------------------------------------------------------------
+# FRONTEND_URL: Base URL of the frontend application.
+# PASSWORD_RESET_REDIRECT_URL: Where Supabase redirects the user after they
+#   click the password reset link in their email.  Must be an allowed redirect
+#   URL in: Supabase Dashboard → Authentication → URL Configuration → Redirect URLs
+#
+# The frontend should read the token from the URL and POST it to:
+#   /api/v1/auth/password-reset/confirm/
+#
+# For implicit flow (default):  the URL will contain #access_token=...&type=recovery
+# For PKCE flow:                 the URL will contain ?token_hash=...&type=recovery
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
+PASSWORD_RESET_REDIRECT_URL = os.getenv(
+    "PASSWORD_RESET_REDIRECT_URL",
+    f"{FRONTEND_URL}/auth/reset-password",
+)
+
+# ---------------------------------------------------------------------------
 # Django REST Framework — Custom Supabase JWT Authentication
 # ---------------------------------------------------------------------------
 REST_FRAMEWORK = {

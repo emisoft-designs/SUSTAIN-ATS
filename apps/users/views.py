@@ -42,7 +42,7 @@ from .services import AuthService, AccountDeletionService
 from .serializers import (
     UserSerializer, UserUpdateSerializer, RegisterSerializer,
     LoginSerializer, TokenRefreshSerializer, PasswordResetSerializer,
-    AdminCreateUserSerializer, UserPreferenceSerializer,
+    PasswordResetConfirmSerializer, AdminCreateUserSerializer, UserPreferenceSerializer,
 )
 
 User = get_user_model()
@@ -243,7 +243,16 @@ class LogoutView(APIView):
 class PasswordResetView(APIView):
     """
     POST /api/v1/auth/password-reset/
-    Sends a Supabase password reset email. Always returns 200 (no enumeration).
+    Sends a Supabase password reset email.
+
+    Step 1 of the password reset flow:
+      1. User submits their email here.
+      2. Supabase emails a magic link that redirects to the frontend
+         (PASSWORD_RESET_REDIRECT_URL, e.g. http://localhost:3000/auth/reset-password).
+      3. The frontend extracts the token from the URL and calls
+         POST /api/v1/auth/password-reset/confirm/ with the token + new password.
+
+    Always returns 200 — no enumeration of registered emails.
     """
     permission_classes = [AllowAny]
 
@@ -258,6 +267,65 @@ class PasswordResetView(APIView):
             {"detail": "If an account exists for this email, a password reset link has been sent."},
             status=status.HTTP_200_OK,
         )
+
+
+class PasswordResetConfirmView(APIView):
+    """
+    POST /api/v1/auth/password-reset/confirm/
+
+    Step 3 of the password reset flow — sets the new password and returns a
+    fresh login session so the user is signed in immediately.
+
+    Request body — provide the token from the email link AND the new password:
+
+      Implicit flow (token arrives in URL fragment  #access_token=...&type=recovery):
+        {
+          "access_token": "<token from URL fragment>",
+          "new_password": "MyNewP@ssword1"
+        }
+
+      PKCE flow (token arrives in URL query string  ?token_hash=...&type=recovery):
+        {
+          "token_hash": "<token_hash from URL query string>",
+          "new_password": "MyNewP@ssword1"
+        }
+
+    Successful response (200):
+        {
+          "access_token":  "eyJ...",
+          "refresh_token": "...",
+          "token_type":    "bearer",
+          "expires_in":    3600,
+          "user": { ... }
+        }
+
+    The response also sets httpOnly auth cookies for browser clients.
+    """
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = PasswordResetConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            data = AuthService.confirm_password_reset(
+                new_password=serializer.validated_data["new_password"],
+                access_token=serializer.validated_data.get("access_token") or None,
+                token_hash=serializer.validated_data.get("token_hash") or None,
+            )
+            response = Response(data, status=status.HTTP_200_OK)
+            # Write httpOnly cookies for browser clients
+            if "access_token" in data:
+                _set_auth_cookies(response, data["access_token"], data["refresh_token"])
+            return response
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as exc:
+            logger.error("password_reset_confirm_error", extra={"error": str(exc)})
+            return Response(
+                {"detail": "Password reset failed. Please request a new reset link."},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
 
 def _get_role_profile(user):
     """

@@ -270,18 +270,135 @@ class AuthService:
 
     @staticmethod
     def request_password_reset(email: str) -> None:
+        """
+        Send a Supabase password reset email.
+
+        Supabase emails the user a magic link that redirects to
+        PASSWORD_RESET_REDIRECT_URL (your frontend's /auth/reset-password page)
+        with either:
+          - Implicit flow:  #access_token=...&refresh_token=...&type=recovery
+          - PKCE flow:      ?token_hash=...&type=recovery
+
+        The frontend should POST the token to /api/v1/auth/password-reset/confirm/
+        along with the new password.  See confirm_password_reset() below.
+        """
         supabase = get_supabase_client()
         try:
             from django.conf import settings as dj_settings
-            redirect_url = getattr(
-                dj_settings, "PASSWORD_RESET_REDIRECT_URL",
-                f"{dj_settings.SUPABASE_URL}/auth/v1/callback",
-            )
+            redirect_url = dj_settings.PASSWORD_RESET_REDIRECT_URL
             supabase.auth.reset_password_for_email(email, {"redirect_to": redirect_url})
             logger.info("password_reset_requested", extra={"email": email})
         except Exception as exc:
             logger.warning("password_reset_failed", extra={"email": email, "error": str(exc)})
             raise ValueError(AuthService._clean_supabase_error(str(exc)))
+
+    @staticmethod
+    def confirm_password_reset(new_password: str,
+                               access_token: str = None,
+                               token_hash: str = None) -> dict:
+        """
+        Confirm a password reset and return a fresh login session.
+
+        Supports both Supabase flows:
+
+        1. Implicit flow (default for most Supabase projects):
+           The email link redirects to the frontend with tokens in the URL fragment:
+             #access_token=<recovery_token>&refresh_token=<token>&type=recovery
+           Frontend extracts access_token and calls this method with it.
+
+        2. PKCE flow (if enabled in Supabase Dashboard → Auth → Advanced):
+           The email link redirects with a token_hash in the query string:
+             ?token_hash=<hash>&type=recovery
+           Frontend extracts token_hash and calls this method with it.
+
+        On success:
+          - Password updated in Supabase Auth
+          - Django password hash synced
+          - Returns a fresh {access_token, refresh_token, user} dict (user is logged in)
+
+        Raises ValueError for invalid/expired tokens or update failures.
+        """
+        from .supabase_client import get_supabase_client, get_supabase_admin_client
+
+        supabase_uid: str = None
+        email: str = None
+
+        # ── Resolve user identity from the token ──────────────────────────────
+        if token_hash:
+            # PKCE flow: exchange token_hash for a session
+            supabase = get_supabase_client()
+            try:
+                response = supabase.auth.verify_otp({
+                    "token_hash": token_hash,
+                    "type":       "recovery",
+                })
+                if not response.user:
+                    raise ValueError("Invalid or expired reset token.")
+                supabase_uid = str(response.user.id)
+                email        = response.user.email
+            except ValueError:
+                raise
+            except Exception as exc:
+                logger.warning("verify_otp_failed", extra={"error": str(exc)})
+                raise ValueError("Invalid or expired reset token.")
+
+        elif access_token:
+            # Implicit flow: validate the recovery access_token via Supabase
+            # auth.get_user() calls /auth/v1/user — validates server-side, no secret needed.
+            supabase = get_supabase_client()
+            try:
+                response = supabase.auth.get_user(access_token)
+                if not response.user:
+                    raise ValueError("Invalid or expired reset token.")
+                supabase_uid = str(response.user.id)
+                email        = response.user.email
+            except ValueError:
+                raise
+            except Exception as exc:
+                logger.warning("get_user_for_reset_failed", extra={"error": str(exc)})
+                raise ValueError("Invalid or expired reset token.")
+
+        else:
+            raise ValueError("Provide either 'access_token' or 'token_hash'.")
+
+        # ── Update password in Supabase via admin (service_role) client ───────
+        admin_client = get_supabase_admin_client()
+        try:
+            admin_client.auth.admin.update_user_by_id(
+                supabase_uid,
+                {"password": new_password},
+            )
+            logger.info("supabase_password_updated", extra={"supabase_uid": supabase_uid})
+        except Exception as exc:
+            logger.error("supabase_password_update_failed",
+                         extra={"supabase_uid": supabase_uid, "error": str(exc)})
+            raise ValueError("Failed to update password. Please try again.")
+
+        # ── Sync Django password hash ──────────────────────────────────────────
+        user = User.objects.filter(supabase_uid=supabase_uid).first()
+        if user:
+            user.set_password(new_password)
+            user.save(update_fields=["password"])
+            if not email:
+                email = user.email
+            logger.info("django_password_synced", extra={"user_id": str(user.id)})
+        else:
+            logger.warning("password_reset_no_django_user",
+                           extra={"supabase_uid": supabase_uid})
+
+        if not email:
+            raise ValueError("Could not determine user email from reset token.")
+
+        # ── Return a fresh session so the user is logged in immediately ───────
+        try:
+            return AuthService.login(email=email, password=new_password)
+        except Exception as exc:
+            logger.error("post_reset_login_failed",
+                         extra={"email": email, "error": str(exc)})
+            raise ValueError(
+                "Password updated successfully, but automatic sign-in failed. "
+                "Please log in manually with your new password."
+            )
 
     @staticmethod
     def admin_create_user(email: str, password: str, first_name: str,
