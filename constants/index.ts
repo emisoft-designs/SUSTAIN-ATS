@@ -51,6 +51,7 @@ export const QUERY_KEYS = {
 
   // ── Auth / Session ─────────────────────────────────────────────────────────
   me: ["me"] as const,
+  myPreferences: ["me", "preferences"] as const,
 
   // ── Users (accounts API — admin-scoped) ────────────────────────────────────
   users: {
@@ -134,6 +135,9 @@ export const QUERY_KEYS = {
     interviewerProfiles:  (params?: Record<string, unknown>) => ["interviews", "interviewer-profiles", params] as const,
     interviewerProfile:   (id: string)                    => ["interviews", "interviewer-profiles", id]    as const,
     myInterviewerProfile: ()                              => ["interviews", "interviewer-profiles", "me"]  as const,
+    // Interviewer companies
+    companies:            (params?: Record<string, unknown>) => ["interviews", "companies", params]          as const,
+    company:              (id: string)                    => ["interviews", "companies", id]                as const,
   },
 
   // ── Matching ───────────────────────────────────────────────────────────────
@@ -367,6 +371,7 @@ export const INTERVIEWER_DASHBOARD_SIDENAV_ITEMS = [
   { href: "/interviewer/candidates",   label: "Candidate Profiles", icon: Users },
   { href: "/interviewer/assessments",  label: "Assessments",        icon: ClipboardList },
   { href: "/interviewer/feedback",     label: "Feedback & Scores",  icon: Star },
+  { href: "/interviewer/companies",    label: "Firms & Companies",  icon: Building2 },
   { href: "/interviewer/reports",      label: "Reports",            icon: FileText },
   { href: "/interviewer/ai-assistant", label: "AI Assistant",       icon: Sparkles },
   { href: "/interviewer/calendar",     label: "Calendar",           icon: CalendarDays },
@@ -377,15 +382,16 @@ export const INTERVIEWER_DASHBOARD_SIDENAV_ITEMS = [
 ] as const
 
 export const ADMIN_DASHBOARD_SIDENAV_ITEMS = [
-  { href: "/admin",               label: "Dashboard",    icon: LayoutDashboard },
-  { href: "/admin/users",         label: "Users",        icon: Users },
-  { href: "/admin/jobs",          label: "Jobs",         icon: Briefcase },
-  { href: "/admin/applications",  label: "Applications", icon: ClipboardList },
-  { href: "/admin/analytics",     label: "Analytics",    icon: BarChart3 },
-  { href: "/admin/audit-logs",    label: "Audit Logs",   icon: Shield },
-  { href: "/admin/notifications", label: "Notifications",icon: Bell },
-  { href: "/admin/email",         label: "Email",        icon: MessageSquare },
-  { href: "/admin/system-config", label: "System Config",icon: Settings },
+  { href: "/admin",                          label: "Dashboard",          icon: LayoutDashboard },
+  { href: "/admin/users",                    label: "Users",              icon: Users },
+  { href: "/admin/jobs",                     label: "Jobs",               icon: Briefcase },
+  { href: "/admin/applications",             label: "Applications",       icon: ClipboardList },
+  { href: "/admin/interviewer-companies",    label: "Interviewer Firms",  icon: Building2 },
+  { href: "/admin/analytics",               label: "Analytics",          icon: BarChart3 },
+  { href: "/admin/audit-logs",              label: "Audit Logs",         icon: Shield },
+  { href: "/admin/notifications",           label: "Notifications",      icon: Bell },
+  { href: "/admin/email",                   label: "Email",              icon: MessageSquare },
+  { href: "/admin/system-config",           label: "System Config",      icon: Settings },
    // These below are not needed as they are already part of the User Nav
   // { href: "/admin/help",          label: "Get Help",     icon: HelpCircle },
 ] as const

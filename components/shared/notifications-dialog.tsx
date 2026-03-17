@@ -144,7 +144,7 @@ export function NotificationsDialog() {
                 </Badge>
               )}
             </SheetTitle>
-            <div className="flex gap-1">
+            <div className="flex gap-1 mt-6 absolute right-2 top-3">
               {unread > 0 && (
                 <Button
                   variant="ghost"
