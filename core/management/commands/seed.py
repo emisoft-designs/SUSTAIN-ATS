@@ -500,14 +500,61 @@ class Command(BaseCommand):
     # ── Signal management ─────────────────────────────────────────────────────
 
     def _disable_profile_signal(self):
-        from apps.users.signals import create_profile_on_user_save
+        """
+        Disconnect every post_save(sender=User) signal that auto-creates profiles
+        or provisions Supabase accounts.  Each must be disconnected by its
+        dispatch_uid (the key Django uses when uid is registered); passing only
+        the function reference is not sufficient.
+        """
         from django.contrib.auth import get_user_model
-        post_save.disconnect(create_profile_on_user_save, sender=get_user_model())
+        User = get_user_model()
+
+        from apps.users.signals import create_profile_on_user_save
+        post_save.disconnect(
+            create_profile_on_user_save, sender=User,
+            dispatch_uid='users.signals.on_user_saved',
+        )
+
+        from apps.recruiters.signals import create_recruiter_profile
+        post_save.disconnect(
+            create_recruiter_profile, sender=User,
+            dispatch_uid='recruiters.signals.create_recruiter_profile',
+        )
+
+        from apps.interviews.signals import link_interviewer_company
+        post_save.disconnect(
+            link_interviewer_company, sender=User,
+            dispatch_uid='interviews.signals.link_interviewer_company',
+        )
+
+        from apps.analytics.signals import audit_user_created_or_updated
+        post_save.disconnect(audit_user_created_or_updated, sender=User)
 
     def _enable_profile_signal(self):
-        from apps.users.signals import create_profile_on_user_save
+        """Reconnect all signals disabled by _disable_profile_signal."""
         from django.contrib.auth import get_user_model
-        post_save.connect(create_profile_on_user_save, sender=get_user_model())
+        User = get_user_model()
+
+        from apps.users.signals import create_profile_on_user_save
+        post_save.connect(
+            create_profile_on_user_save, sender=User,
+            dispatch_uid='users.signals.on_user_saved',
+        )
+
+        from apps.recruiters.signals import create_recruiter_profile
+        post_save.connect(
+            create_recruiter_profile, sender=User,
+            dispatch_uid='recruiters.signals.create_recruiter_profile',
+        )
+
+        from apps.interviews.signals import link_interviewer_company
+        post_save.connect(
+            link_interviewer_company, sender=User,
+            dispatch_uid='interviews.signals.link_interviewer_company',
+        )
+
+        from apps.analytics.signals import audit_user_created_or_updated
+        post_save.connect(audit_user_created_or_updated, sender=User)
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 
@@ -708,36 +755,38 @@ class Command(BaseCommand):
                 if not is_incomplete else ""
             )
 
-            profile = CandidateProfile.objects.create(
+            profile, _ = CandidateProfile.objects.update_or_create(
                 user=user,
-                headline=headline,
-                bio=bio,
-                phone=fake.phone_number()[:20] if not is_incomplete else "",
-                location=random.choice([
-                    "London, UK", "Cambridge, UK", "Manchester, UK", "Edinburgh, UK",
-                    "Bristol, UK", "Oxford, UK", "Leeds, UK", "Sheffield, UK",
-                ]),
-                website=(
-                    f"https://{user.first_name.lower()}{user.last_name.lower()}.dev"
-                    if not is_incomplete else ""
+                defaults=dict(
+                    headline=headline,
+                    bio=bio,
+                    phone=fake.phone_number()[:20] if not is_incomplete else "",
+                    location=random.choice([
+                        "London, UK", "Cambridge, UK", "Manchester, UK", "Edinburgh, UK",
+                        "Bristol, UK", "Oxford, UK", "Leeds, UK", "Sheffield, UK",
+                    ]),
+                    website=(
+                        f"https://{user.first_name.lower()}{user.last_name.lower()}.dev"
+                        if not is_incomplete else ""
+                    ),
+                    github=(
+                        f"https://github.com/{user.first_name.lower()}{user.last_name.lower()}"
+                        if not is_incomplete else ""
+                    ),
+                    linkedin=(
+                        f"https://linkedin.com/in/{user.first_name.lower()}-{user.last_name.lower()}"
+                        if not is_incomplete else ""
+                    ),
+                    total_experience_years=years_exp,
+                    resume_url=(
+                        f"https://cdn.seed.sustain.dev/resumes/{user.id}.pdf"
+                        if not is_incomplete else ""
+                    ),
+                    profile_completed=profile_completed,
+                    is_open_to_work=open_to_work,
+                    notice_period_days=notice_period,
+                    is_verified=is_verified,
                 ),
-                github=(
-                    f"https://github.com/{user.first_name.lower()}{user.last_name.lower()}"
-                    if not is_incomplete else ""
-                ),
-                linkedin=(
-                    f"https://linkedin.com/in/{user.first_name.lower()}-{user.last_name.lower()}"
-                    if not is_incomplete else ""
-                ),
-                total_experience_years=years_exp,
-                resume_url=(
-                    f"https://cdn.seed.sustain.dev/resumes/{user.id}.pdf"
-                    if not is_incomplete else ""
-                ),
-                profile_completed=profile_completed,
-                is_open_to_work=open_to_work,
-                notice_period_days=notice_period,
-                is_verified=is_verified,
             )
 
             if not is_incomplete:
