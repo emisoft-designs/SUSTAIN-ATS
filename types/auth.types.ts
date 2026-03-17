@@ -43,10 +43,22 @@ export interface RegisterCredentials {
   first_name: string
   last_name: string
   role?: string
+  /** Required when role='recruiter' */
+  org_name?: string
+  /** Required when role='recruiter' */
+  org_location?: string
+  /** Interviewer only: true if registering as a consulting firm */
+  is_consulting_firm?: boolean
 }
 
 export interface PasswordResetRequest {
   email: string
+}
+
+export interface PasswordResetConfirmRequest {
+  new_password: string
+  access_token?: string  // implicit flow — from URL hash
+  token_hash?: string    // PKCE flow — from URL query string
 }
 
 export interface AdminCreateUserRequest {
@@ -90,15 +102,39 @@ export interface AuthContextValue {
   login: (email: string, password: string) => Promise<void>
   logout: () => Promise<void>
   /** `role` is optional; omitting it defaults the backend to 'candidate'. */
-  register: (data: {
-    email: string
-    password: string
-    first_name: string
-    last_name: string
-    role?: string
-  }) => Promise<void>
+  register: (data: RegisterCredentials) => Promise<void>
 }
 
+
+// ── User Preferences ──────────────────────────────────────────────────────────
+// Mirrors server/apps/users/serializers.py → UserPreferenceSerializer
+export interface UserPreference {
+  theme: "light" | "dark" | "system"
+  language: string          // e.g. "en", "de", "fr"
+  timezone: string          // IANA timezone, e.g. "Europe/Berlin"
+  email_frequency: "immediately" | "daily" | "weekly" | "never"
+  privacy_settings: {
+    profile_visible?: boolean
+    show_email?: boolean
+    show_phone?: boolean
+    [key: string]: unknown
+  }
+  job_alert_preferences: {
+    alerts_enabled?: boolean
+    keywords?: string[]
+    min_salary?: number
+    locations?: string[]
+    job_types?: string[]
+    [key: string]: unknown
+  }
+  dashboard_layout: {
+    widgets?: Array<{ id: string; visible: boolean; order: number }>
+    [key: string]: unknown
+  }
+  updated_at: string
+}
+
+export type UserPreferenceUpdatePayload = Partial<Omit<UserPreference, "updated_at">>
 
 export const ROLE_REDIRECT_MAP: Record<UserRole, string> = {
   super_admin: "/admin/",

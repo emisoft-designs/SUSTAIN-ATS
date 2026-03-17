@@ -191,6 +191,47 @@ export interface InterviewAvailabilitySlot {
   updated_at: string                 // ISO datetime of last update
 }
 
+// ── Interviewer Companies ─────────────────────────────────────────────────────
+// Mirrors server/apps/interviews/serializers.py → InterviewerCompanySerializer
+
+export interface InterviewerCompany {
+  id: string
+  name: string
+  location: string
+  website?: string
+  description?: string
+  industry?: string
+  company_size?: string
+  logo_url?: string
+  interviewer_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface InterviewerCompanyWritePayload {
+  name: string
+  location: string
+  website?: string
+  description?: string
+  industry?: string
+  company_size?: string
+  logo_url?: string
+}
+
+// ── AI Interview Assistant Chat ───────────────────────────────────────────────
+// Mirrors POST /api/v1/interviews/ai-chat/ response shape
+
+export interface AiChatGeneratedQuestion {
+  text: string
+  category: "Technical" | "Behavioral" | "Situational" | "Culture Fit" | "Problem Solving"
+  difficulty: "easy" | "medium" | "hard"
+}
+
+export interface AiChatResponse {
+  content: string                      // Markdown explanation from the LLM
+  questions: AiChatGeneratedQuestion[] // 0-N extracted interview questions
+}
+
 export interface InterviewRescheduleRequest {
   id: string
   interview: {

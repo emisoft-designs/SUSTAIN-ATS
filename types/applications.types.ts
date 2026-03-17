@@ -53,6 +53,7 @@ export interface ApplicationFilters {
   stage?: ApplicationStage
   status?: ApplicationStatus
   job_id?: string
+  search?: string
   ordering?: string
   page?: number
 }

@@ -28,11 +28,11 @@ export interface Job {
     slug: string
     description: string
     department: string
-    company?: string
+    company_name?: string
     location: string
     remote: boolean
     /** Human-readable: 'Full-time' | 'Part-time' | 'Contract' | 'Temporary' | 'Internship' */
-    type: string
+    job_type: string
     /** Derived: 'Active' | 'Paused' | 'Closed' | 'Draft' */
     status: string
     /** Formatted salary range or undefined if not set. */
@@ -41,7 +41,8 @@ export interface Job {
     /** Human-readable experience level: 'Entry Level' | 'Mid Level' | 'Senior' | … */
     seniority_level?: string
     experience_required?: number
-    posted_date?: string
+    created_at?: string /** Job Post date */
+    updated_at?: string
     deadline?: string
     applicants: number
     responsibilities: string[]
@@ -121,15 +122,15 @@ export function jobPostToJob(post: JobPost): Job {
         slug:             post.slug,
         description:      post.description,
         department:       post.department,
-        company:          post.company_name,
+        company_name:     post.company_name,
         location:         post.location,
         remote:           post.remote,
-        type:             JOB_TYPE_LABELS[post.job_type] ?? post.job_type,
+        job_type:         JOB_TYPE_LABELS[post.job_type] ?? post.job_type,
         status:           deriveStatus(post),
         salary:           formatSalary(post.salary_min, post.salary_max, post.currency),
         skills_required:  post.required_skills ?? [],
         seniority_level:  EXPERIENCE_LEVEL_LABELS[post.experience_level] ?? post.experience_level,
-        posted_date:      post.created_at,
+        created_at:       post.created_at,
         deadline:         post.deadline,
         applicants:       post.applications_count,
         responsibilities: post.responsibilities ?? [],
@@ -139,6 +140,7 @@ export function jobPostToJob(post: JobPost): Job {
         applied:          post.applied,
         match_score:      post.match_score,
         match_breakdown:  post.match_breakdown,
+        ai_summary:       post.ai_summary,
     }
 }
 
@@ -155,10 +157,10 @@ export function matchScoreToJob(score: JobMatchScore): Job {
         slug:             "",
         description:      "",
         department:       "",
-        company:          job.company_name,
+        company_name:     job.company_name,
         location:         job.location,
         remote:           false,
-        type:             JOB_TYPE_LABELS[job.job_type ?? ""] ?? job.job_type ?? "",
+        job_type:         JOB_TYPE_LABELS[job.job_type ?? ""] ?? job.job_type ?? "",
         status:           job.is_published ? "Active" : "Paused",
         salary:           formatSalary(job.salary_min ?? undefined, job.salary_max ?? undefined),
         skills_required:  [],

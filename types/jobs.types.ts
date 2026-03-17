@@ -20,7 +20,8 @@ export interface JobPost {
   requirements: string[]
   benefits: string[]
   required_skills: string[]
-  deadline: string
+  deadline?: string
+  ai_summary?: string
   is_active: boolean
   is_published: boolean
   applications_count: number
