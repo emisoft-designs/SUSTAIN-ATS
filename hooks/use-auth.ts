@@ -4,7 +4,7 @@ import { useContext } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { authService } from "@/services/auth.service"
 import { AUTH_CONTEXT, QUERY_KEYS, STALE_TIMES } from "@/constants"
-import type { AuthContextValue, AuthUser } from "@/types/auth.types"
+import type { AuthContextValue, AuthUser, UserPreference, UserPreferenceUpdatePayload } from "@/types/auth.types"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Auth context consumer
@@ -89,5 +89,41 @@ export function useResetPassword() {
     return useMutation({
         mutationFn: (credential: Parameters<typeof authService.resetPassword>[0]) =>
             authService.resetPassword(credential),
+    })
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// User Preferences
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Fetch the authenticated user's personalisation preferences.
+ * The server auto-creates the row with role-appropriate defaults on first access.
+ * Only enabled when the user is authenticated.
+ */
+export function useMyPreferences() {
+    return useQuery({
+        queryKey:  QUERY_KEYS.myPreferences,
+        queryFn:   () => authService.getMyPreferences(),
+        enabled:   authService.isAuthenticated(),
+        staleTime: STALE_TIMES.LONG,
+    })
+}
+
+/**
+ * Partial-update the user's preferences.
+ * Immediately updates the cache on success (no refetch needed).
+ * JSON fields (privacy_settings, job_alert_preferences, dashboard_layout)
+ * are deep-merged on the server — omitted keys are preserved.
+ */
+export function useUpdateMyPreferences() {
+    const queryClient = useQueryClient()
+
+    return useMutation({
+        mutationFn: (data: UserPreferenceUpdatePayload) =>
+            authService.updateMyPreferences(data),
+        onSuccess: (updated: UserPreference) => {
+            queryClient.setQueryData(QUERY_KEYS.myPreferences, updated)
+        },
     })
 }

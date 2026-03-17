@@ -4,9 +4,12 @@ import {
     AuthTokens,
     AuthUser,
     LoginCredentials,
+    PasswordResetConfirmRequest,
     PasswordResetRequest,
     RefreshTokenRequest,
     RegisterCredentials,
+    UserPreference,
+    UserPreferenceUpdatePayload,
 } from "@/types"
 import apiClient from "./api-client"
 import { AUTH_TOKEN_KEY, REFRESH_TOKEN_KEY, USER_KEY } from "@/constants"
@@ -59,7 +62,14 @@ export const authService = {
         return apiClient.post("/accounts/auth/password-reset/", credential)
     },
 
+    /** Step 3 of the password reset flow — verify the token and set a new password. */
+    async confirmResetPassword(data: PasswordResetConfirmRequest): Promise<AuthResponse> {
+        return apiClient.post<AuthResponse>("/accounts/auth/password-reset/confirm/", data)
+    },
+
     // ── Self-service ─────────────────────────────────────────────────────────
+    // GET /api/v1/accounts/users/me/preferences/
+    // PATCH /api/v1/accounts/users/me/preferences/update/
 
     /**
      * Fetch the authenticated user's account.
@@ -85,6 +95,27 @@ export const authService = {
     /** Cancel a pending self-deletion within the 30-day grace window. */
     async cancelDeleteMe(): Promise<{ detail: string }> {
         return apiClient.post("/accounts/users/me/cancel-deletion/")
+    },
+
+    /**
+     * Fetch the authenticated user's personalisation preferences.
+     * The row is auto-created with role-appropriate defaults if absent.
+     */
+    async getMyPreferences(): Promise<UserPreference> {
+        return apiClient.get<UserPreference>("/accounts/users/me/preferences/")
+    },
+
+    /**
+     * Partial-update the user's preferences.
+     * JSON fields (privacy_settings, job_alert_preferences, dashboard_layout)
+     * are deep-merged on the server — omitted keys are preserved.
+     *
+     * @example
+     *   authService.updateMyPreferences({ theme: "dark" })
+     *   authService.updateMyPreferences({ job_alert_preferences: { alerts_enabled: true } })
+     */
+    async updateMyPreferences(data: UserPreferenceUpdatePayload): Promise<UserPreference> {
+        return apiClient.patch<UserPreference>("/accounts/users/me/preferences/update/", data)
     },
 
     // ── Admin user management ─────────────────────────────────────────────────

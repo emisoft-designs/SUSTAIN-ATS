@@ -47,7 +47,7 @@ import { toast } from "sonner"
 import { authService } from "@/services/auth.service"
 import apiClient from "@/services/api-client"
 import { AUTH_CONTEXT as AuthContext, QUERY_KEYS, ROLE_ROUTES, STALE_TIMES } from "@/constants"
-import type { AuthResponse, AuthUser } from "@/types/auth.types"
+import type { AuthResponse, AuthUser, RegisterCredentials } from "@/types/auth.types"
 
 export function AuthProvider({ children }: { children: ReactNode }) {
     const router      = useRouter()
@@ -121,13 +121,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     // ── Register ────────────────────────────────────────────────────────────
     const registerMutation = useMutation({
-        mutationFn: (data: {
-            email: string
-            password: string
-            first_name: string
-            last_name: string
-            role?: string
-        }) => authService.register(data),
+        mutationFn: (data: RegisterCredentials) => authService.register(data),
 
         onSuccess: () => {
             // Do NOT store tokens — user must verify email then sign in explicitly.
@@ -159,7 +153,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     )
 
     const register = useCallback(
-        async (data: { email: string; password: string; first_name: string; last_name: string; role?: string }): Promise<void> => {
+        async (data: RegisterCredentials): Promise<void> => {
             await registerMutation.mutateAsync(data)
         },
         // eslint-disable-next-line react-hooks/exhaustive-deps

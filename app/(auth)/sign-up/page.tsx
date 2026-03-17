@@ -1,8 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { User, Building2, ArrowRight } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { User, Building2, UserCheck, ArrowRight } from 'lucide-react'
 
 export default function SignUpPage() {
     return (
@@ -39,6 +38,21 @@ export default function SignUpPage() {
                             <p className="font-semibold text-foreground">I&apos;m hiring</p>
                             <p className="text-sm text-muted-foreground mt-0.5">
                                 Post jobs, review candidates, and manage your pipeline
+                            </p>
+                        </div>
+                        <ArrowRight className="w-4 h-4 text-muted-foreground group-hover:text-primary transition-colors flex-shrink-0" />
+                    </div>
+                </Link>
+
+                <Link href="/sign-up/interviewer" className="block">
+                    <div className="flex items-center gap-4 p-4 rounded-xl border border-border bg-card hover:border-primary hover:bg-primary/5 transition-all cursor-pointer group">
+                        <div className="w-11 h-11 rounded-xl bg-violet-100 flex items-center justify-center flex-shrink-0 group-hover:bg-violet-200 transition-colors">
+                            <UserCheck className="w-5 h-5 text-violet-700" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                            <p className="font-semibold text-foreground">I&apos;m an interviewer</p>
+                            <p className="text-sm text-muted-foreground mt-0.5">
+                                Conduct interviews and evaluate candidates with AI assistance
                             </p>
                         </div>
                         <ArrowRight className="w-4 h-4 text-muted-foreground group-hover:text-primary transition-colors flex-shrink-0" />
