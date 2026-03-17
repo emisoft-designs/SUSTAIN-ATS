@@ -65,6 +65,13 @@ class JobService:
         job.save(update_fields=['is_published'])
         logger.info(f"JobPost {job.id} published by {actor.id}")
 
+        # Trigger match computation so candidates see this job in recommendations
+        try:
+            from apps.matching.tasks import compute_matches_for_job
+            compute_matches_for_job.delay(str(job.id))
+        except Exception as exc:
+            logger.warning(f"Match computation trigger failed for job {job.id}: {exc}")
+
         try:
             from apps.notifications.services import NotificationService
 
@@ -137,6 +144,54 @@ class JobService:
             'total_applications': applications.count(),
             'by_stage': stage_counts,
         }
+
+    # ── AI Summary ────────────────────────────────────────────────────────────
+
+    @staticmethod
+    def generate_ai_summary(job: JobPost) -> str:
+        """
+        Generate a concise AI summary for the job post using the configured LLM.
+        Saves the result to job.ai_summary and returns the generated text.
+        """
+        from django.conf import settings
+        from langchain.chat_models import init_chat_models
+        from langchain_core.messages import SystemMessage, HumanMessage
+
+        model_id = getattr(settings, 'LLM_MODEL', 'google_genai:gemini-2.5-flash')
+        llm = init_chat_models(model_id, temperature=0.3)
+
+        requirements_text = '\n'.join(f'- {r}' for r in (job.requirements or []))
+        responsibilities_text = '\n'.join(f'- {r}' for r in (job.responsibilities or []))
+        skills_text = ', '.join(job.required_skills or [])
+
+        system_prompt = (
+            "You are an expert recruiter assistant. Write a concise, engaging 2-3 sentence "
+            "summary of a job posting that highlights the key role, team context, and what "
+            "makes this position unique. Be direct and informative. Return only the summary "
+            "text with no preamble or labels."
+        )
+
+        user_message = (
+            f"Job Title: {job.title}\n"
+            f"Company: {job.company_name}\n"
+            f"Department: {job.department}\n"
+            f"Location: {job.location} ({'Remote' if job.remote else 'On-site'})\n"
+            f"Description: {job.description[:800]}\n"
+            + (f"Responsibilities:\n{responsibilities_text}\n" if responsibilities_text else "")
+            + (f"Requirements:\n{requirements_text}\n" if requirements_text else "")
+            + (f"Key Skills: {skills_text}" if skills_text else "")
+        )
+
+        result = llm.invoke([
+            SystemMessage(content=system_prompt),
+            HumanMessage(content=user_message),
+        ])
+
+        summary = result.content.strip()
+        job.ai_summary = summary
+        job.save(update_fields=['ai_summary'])
+        logger.info(f"AI summary generated for job {job.id}")
+        return summary
 
     # ── Top AI-matched candidates ─────────────────────────────────────────────
 

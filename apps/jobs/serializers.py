@@ -16,7 +16,7 @@ class JobPostSerializer(serializers.ModelSerializer):
             'job_type', 'experience_level', 'salary_min', 'salary_max', 'currency',
             'responsibilities', 'requirements', 'benefits', 'required_skills',
             'deadline', 'is_active', 'is_published', 'applications_count',
-            'created_at', 'updated_at',
+            'ai_summary', 'created_at', 'updated_at',
         ]
         read_only_fields = ['id', 'slug', 'recruiter', 'applications_count', 'created_at', 'updated_at']
 

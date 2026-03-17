@@ -51,8 +51,9 @@ class JobPost(BaseModel):
     # ── AI ──────────────────────────────────────────────────────────────────
     embedding            = VectorField(dimensions=EMBEDDING_DIM, null=True, blank=True)
     embedding_updated_at = models.DateTimeField(null=True, blank=True)
+    ai_summary           = models.TextField(null=True, blank=True)
 
-    deadline           = models.DateTimeField(db_index=True)
+    deadline           = models.DateTimeField(db_index=True, null=True, blank=True)
     is_active          = models.BooleanField(default=True, db_index=True)
     is_published       = models.BooleanField(default=False)
     applications_count = models.PositiveIntegerField(default=0)

@@ -36,7 +36,7 @@ class JobPostViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSet):
     def get_permissions(self):
         if self.action in ('list', 'retrieve'):
             return [AllowAny()]
-        if self.action in ('create', 'update', 'partial_update', 'destroy', 'publish', 'unpublish'):
+        if self.action in ('create', 'update', 'partial_update', 'destroy', 'publish', 'unpublish', 'generate_summary'):
             return [IsRecruiterOrAdmin()]
         return [IsAuthenticated()]
 
@@ -100,6 +100,32 @@ class JobPostViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSet):
         except Exception as exc:
             logger.error(f"Pipeline view error for job {pk}: {exc}", exc_info=True)
             return self.error_response("Failed to load pipeline.")
+
+    @action(detail=True, methods=['post'], permission_classes=[IsRecruiterOrAdmin])
+    def generate_summary(self, request, pk=None):
+        """
+        Generate (or regenerate) an AI summary for this job post using the LLM.
+        Saves the result to job.ai_summary and returns the full job serialized.
+
+        Feature flag: the 'job_summary_enabled' SystemConfiguration key (boolean)
+        must be True (or absent — defaults to True).  Admins can toggle this at
+        runtime via the SystemConfiguration admin interface without a redeploy.
+        """
+        from apps.admins.services import SystemConfigService
+        if not SystemConfigService.get('job_summary_enabled', default=True):
+            return Response(
+                {'detail': 'AI job summary generation is currently disabled.'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        job = self.get_object()
+        try:
+            JobService.generate_ai_summary(job)
+            serializer = JobPostSerializer(job, context={'request': request})
+            return Response(serializer.data)
+        except Exception as exc:
+            logger.error(f"generate_summary failed for job {pk}: {exc}", exc_info=True)
+            return self.error_response("AI summary generation failed. Please try again.")
 
     @action(detail=True, methods=['get'], permission_classes=[IsRecruiterOrAdmin])
     def recommended_candidates(self, request, pk=None):
