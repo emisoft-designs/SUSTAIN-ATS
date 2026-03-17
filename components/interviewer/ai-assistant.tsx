@@ -28,7 +28,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { toast } from 'sonner'
-import { useInterviewProcesses, useSelectInterviewQuestions } from '@/hooks'
+import { useInterviewProcesses, useSelectInterviewQuestions, useAiChat } from '@/hooks'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -77,72 +77,6 @@ const DIFFICULTY_COLORS: Record<GeneratedQuestion['difficulty'], string> = {
   easy: 'bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-300',
   medium: 'bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300',
   hard: 'bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300',
-}
-
-// ---------------------------------------------------------------------------
-// AI Response Simulation
-// ---------------------------------------------------------------------------
-function buildAiResponse(userMessage: string): { content: string; questions: GeneratedQuestion[] } {
-  const lower = userMessage.toLowerCase()
-
-  const isTechnical = /react|frontend|front.end|technical|coding|assessment|javascript|typescript|css|html/.test(lower)
-  const isBehavioral = /behavioral|behaviour|leadership|manage|team|conflict|situation/.test(lower)
-  const isDataScience = /data.?science|machine.?learning|ml|ai|python|pandas|analytics|statistics/.test(lower)
-
-  if (isTechnical) {
-    const questions: GeneratedQuestion[] = [
-      { id: crypto.randomUUID(), text: 'Explain the difference between controlled and uncontrolled components in React. When would you use each?', category: 'Technical', difficulty: 'medium' },
-      { id: crypto.randomUUID(), text: 'How does React\'s reconciliation algorithm (Fiber) work under the hood?', category: 'Technical', difficulty: 'hard' },
-      { id: crypto.randomUUID(), text: 'Describe how you would optimize a React application experiencing re-render performance issues.', category: 'Technical', difficulty: 'hard' },
-      { id: crypto.randomUUID(), text: 'What is the purpose of useCallback and useMemo? Provide a scenario where misusing them causes more harm than good.', category: 'Technical', difficulty: 'medium' },
-      { id: crypto.randomUUID(), text: 'How does the CSS cascade work, and how do you manage specificity in large-scale applications?', category: 'Technical', difficulty: 'easy' },
-    ]
-    return {
-      content: `Here are 5 technical interview questions tailored for a Senior React Developer role. These questions probe deep understanding of React internals, performance patterns, and CSS fundamentals:\n\n${questions.map((q, i) => `${i + 1}. ${q.text}`).join('\n\n')}\n\nClick "Add to Question Bank" to save these questions for use in your interviews.`,
-      questions,
-    }
-  }
-
-  if (isBehavioral) {
-    const questions: GeneratedQuestion[] = [
-      { id: crypto.randomUUID(), text: 'Describe a time you had to lead a team through a significant technical challenge. What was your approach?', category: 'Behavioral', difficulty: 'medium' },
-      { id: crypto.randomUUID(), text: 'Tell me about a situation where you had to manage a conflict between two team members. What steps did you take?', category: 'Behavioral', difficulty: 'medium' },
-      { id: crypto.randomUUID(), text: 'Give an example of a time you had to make a difficult decision with incomplete information. What was the outcome?', category: 'Situational', difficulty: 'hard' },
-      { id: crypto.randomUUID(), text: 'How do you prioritize tasks when you have multiple high-stakes deadlines competing for your attention?', category: 'Behavioral', difficulty: 'easy' },
-      { id: crypto.randomUUID(), text: 'Describe how you have built psychological safety within a team. What specific actions did you take?', category: 'Culture Fit', difficulty: 'medium' },
-    ]
-    return {
-      content: `Here are behavioral and leadership interview questions designed to assess leadership capability, conflict resolution, and team dynamics:\n\n${questions.map((q, i) => `${i + 1}. ${q.text}`).join('\n\n')}\n\nThese questions use the STAR method framework. Click "Add to Question Bank" to save them.`,
-      questions,
-    }
-  }
-
-  if (isDataScience) {
-    const questions: GeneratedQuestion[] = [
-      { id: crypto.randomUUID(), text: 'Explain the bias-variance tradeoff and how it influences your model selection process.', category: 'Technical', difficulty: 'hard' },
-      { id: crypto.randomUUID(), text: 'Walk me through how you would approach a classification problem with severely imbalanced classes.', category: 'Problem Solving', difficulty: 'hard' },
-      { id: crypto.randomUUID(), text: 'How would you explain a complex machine learning model\'s decision to a non-technical stakeholder?', category: 'Behavioral', difficulty: 'medium' },
-      { id: crypto.randomUUID(), text: 'Describe your data cleaning process when you receive a new dataset. What are your first steps?', category: 'Technical', difficulty: 'easy' },
-      { id: crypto.randomUUID(), text: 'You have a model with 95% accuracy but poor business outcomes. What might be going wrong?', category: 'Problem Solving', difficulty: 'hard' },
-    ]
-    return {
-      content: `Here are data science interview questions covering ML fundamentals, problem-solving, and communication skills:\n\n${questions.map((q, i) => `${i + 1}. ${q.text}`).join('\n\n')}\n\nThese span technical depth and stakeholder communication. Click "Add to Question Bank" to save them.`,
-      questions,
-    }
-  }
-
-  // Generic / fallback
-  const questions: GeneratedQuestion[] = [
-    { id: crypto.randomUUID(), text: 'What does success look like in this role after 90 days, and how would you measure it?', category: 'Situational', difficulty: 'easy' },
-    { id: crypto.randomUUID(), text: 'Describe a project you are most proud of. What was your specific contribution and impact?', category: 'Behavioral', difficulty: 'easy' },
-    { id: crypto.randomUUID(), text: 'How do you stay current with industry trends and continuously develop your professional skills?', category: 'Culture Fit', difficulty: 'easy' },
-    { id: crypto.randomUUID(), text: 'Walk me through a time you identified a process inefficiency and drove an improvement initiative.', category: 'Behavioral', difficulty: 'medium' },
-    { id: crypto.randomUUID(), text: 'How do you handle receiving critical feedback that you initially disagree with?', category: 'Culture Fit', difficulty: 'medium' },
-  ]
-  return {
-    content: `Here are well-rounded professional interview questions suitable for a variety of roles:\n\n${questions.map((q, i) => `${i + 1}. ${q.text}`).join('\n\n')}\n\nThese cover situational awareness, self-reflection, and growth mindset. Click "Add to Question Bank" to save them.`,
-    questions,
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -260,6 +194,7 @@ export default function AIAssistant() {
 
   const { data: processData } = useInterviewProcesses()
   const { mutate: applyQuestions, isPending: isApplying } = useSelectInterviewQuestions()
+  const { mutateAsync: sendAiChat } = useAiChat()
 
   const processes = processData?.results ?? processData ?? []
 
@@ -271,7 +206,7 @@ export default function AIAssistant() {
   }, [messages, isTyping])
 
   const sendMessage = useCallback(
-    (text: string) => {
+    async (text: string) => {
       const trimmed = text.trim()
       if (!trimmed || isTyping) return
 
@@ -286,18 +221,23 @@ export default function AIAssistant() {
       setInput('')
       setIsTyping(true)
 
-      setTimeout(() => {
-        const { content, questions } = buildAiResponse(trimmed)
+      try {
+        const res = await sendAiChat(trimmed)
         const aiMsg: ChatMessage = {
           id: crypto.randomUUID(),
           role: 'ai',
-          content,
+          content: res.content,
           timestamp: new Date(),
-          questions: questions.length > 0 ? questions : undefined,
+          questions: res.questions?.length
+            ? res.questions.map(q => ({ ...q, id: crypto.randomUUID() }))
+            : undefined,
         }
         setMessages((prev) => [...prev, aiMsg])
+      } catch (err: any) {
+        toast.error(err?.data?.detail ?? 'AI assistant is temporarily unavailable.')
+      } finally {
         setIsTyping(false)
-      }, 1500)
+      }
     },
     [isTyping]
   )
@@ -378,11 +318,11 @@ export default function AIAssistant() {
                   <CardTitle style={{ fontFamily: 'Syne, sans-serif' }} className="text-lg">
                     AI Interview Assistant
                   </CardTitle>
-                  <CardDescription className="text-xs">Powered by Claude</CardDescription>
+                  <CardDescription className="text-xs">Powered by Gemini</CardDescription>
                 </div>
               </div>
               <Badge className="bg-violet-50 text-violet-700 dark:bg-violet-950 dark:text-violet-300 border-0 text-xs">
-                Powered by Claude
+                Powered by Gemini
               </Badge>
             </div>
           </CardHeader>

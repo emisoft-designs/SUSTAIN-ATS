@@ -5,6 +5,7 @@ import { motion } from 'framer-motion'
 import {
   User, Mail, Building2, Briefcase, Star, Calendar, Edit2, Save, X,
   Plus, Linkedin, Clock, CheckCircle2, Award, ToggleLeft, ToggleRight,
+  Globe, MapPin,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -18,7 +19,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
 import { Progress } from '@/components/ui/progress'
-import { useMyInterviewerProfile, useUpdateMyInterviewerProfile } from '@/hooks'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { useMyInterviewerProfile, useUpdateMyInterviewerProfile, useInterviewerCompanies } from '@/hooks'
 import type { InterviewerProfile, InterviewerProfileUpdatePayload } from '@/services/interviewer.service'
 
 // ── Tag input ─────────────────────────────────────────────────────────────────
@@ -157,6 +159,7 @@ function toForm(profile: InterviewerProfile): FormState {
 export default function InterviewerProfilePage() {
   const { data: profile, isLoading, error } = useMyInterviewerProfile()
   const updateMutation = useUpdateMyInterviewerProfile()
+  const { data: companiesData } = useInterviewerCompanies()
 
   const [isEditing, setIsEditing]   = useState(false)
   const [formData, setFormData]     = useState<FormState | null>(null)
@@ -243,6 +246,17 @@ export default function InterviewerProfilePage() {
               <div className="flex items-center gap-2 text-muted-foreground text-sm mt-0.5">
                 <Building2 className="w-3.5 h-3.5" />
                 {p.department}
+              </div>
+            )}
+            {p.company && (
+              <div className="flex items-center gap-2 text-muted-foreground text-sm mt-0.5">
+                <Globe className="w-3.5 h-3.5 text-violet-500" />
+                <span className="text-violet-700 dark:text-violet-400 font-medium">{p.company.name}</span>
+                {p.company.location && (
+                  <span className="flex items-center gap-1">
+                    <MapPin className="w-3 h-3" />{p.company.location}
+                  </span>
+                )}
               </div>
             )}
             <div className="mt-2">
@@ -424,6 +438,34 @@ export default function InterviewerProfilePage() {
                 />
               </div>
             </div>
+
+            {/* Company link (editing) */}
+            {isEditing && (
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                  Consulting Company
+                </Label>
+                <Select
+                  value={(formData as any).company ?? 'none'}
+                  onValueChange={v => set('company' as any, v === 'none' ? null : v)}
+                >
+                  <SelectTrigger className="h-9 text-sm">
+                    <SelectValue placeholder="None (internal interviewer)" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">None — internal interviewer</SelectItem>
+                    {((companiesData as any)?.results ?? []).map((c: any) => (
+                      <SelectItem key={c.id} value={c.id}>
+                        {c.name} — {c.location}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  Link your profile to a consulting/staffing firm
+                </p>
+              </div>
+            )}
 
             <Separator />
 

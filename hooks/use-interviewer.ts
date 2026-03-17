@@ -3,7 +3,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { interviewerService } from "@/services/interviewer.service"
 import { QUERY_KEYS, STALE_TIMES } from "@/constants"
-import type { InterviewFilters, LiveInterview } from "@/types/interview.types"
+import type {
+    InterviewFilters,
+    LiveInterview,
+    InterviewerCompany,
+    InterviewerCompanyWritePayload,
+    AiChatResponse,
+} from "@/types/interview.types"
 import type {
     ScheduleLivePayload,
     HumanScorePayload,
@@ -243,5 +249,79 @@ export function useUpdateMyInterviewerProfile() {
         onSuccess: (updated) => {
             queryClient.setQueryData(QUERY_KEYS.interviews.myInterviewerProfile(), updated)
         },
+    })
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Interviewer Companies
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** List all interviewer/consulting companies. Open to any authenticated user. */
+export function useInterviewerCompanies(params?: Record<string, unknown>) {
+    return useQuery({
+        queryKey:  QUERY_KEYS.interviews.companies(params),
+        queryFn:   () => interviewerService.listInterviewerCompanies(params),
+        staleTime: STALE_TIMES.LONG,
+    })
+}
+
+/** Retrieve a single interviewer company by ID. */
+export function useInterviewerCompany(id: string) {
+    return useQuery({
+        queryKey:  QUERY_KEYS.interviews.company(id),
+        queryFn:   () => interviewerService.getInterviewerCompany(id),
+        enabled:   !!id,
+        staleTime: STALE_TIMES.LONG,
+    })
+}
+
+/** Admin: create a new consulting company record. */
+export function useCreateInterviewerCompany() {
+    const queryClient = useQueryClient()
+    return useMutation({
+        mutationFn: (data: InterviewerCompanyWritePayload) =>
+            interviewerService.createInterviewerCompany(data),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: QUERY_KEYS.interviews.companies() })
+        },
+    })
+}
+
+/** Admin: partial-update a consulting company record. */
+export function useUpdateInterviewerCompany() {
+    const queryClient = useQueryClient()
+    return useMutation({
+        mutationFn: ({ id, data }: { id: string; data: Partial<InterviewerCompanyWritePayload> }) =>
+            interviewerService.updateInterviewerCompany(id, data),
+        onSuccess: (updated: InterviewerCompany, { id }) => {
+            queryClient.setQueryData(QUERY_KEYS.interviews.company(id), updated)
+            queryClient.invalidateQueries({ queryKey: QUERY_KEYS.interviews.companies() })
+        },
+    })
+}
+
+/** Admin: permanently delete a consulting company record. */
+export function useDeleteInterviewerCompany() {
+    const queryClient = useQueryClient()
+    return useMutation({
+        mutationFn: (id: string) => interviewerService.deleteInterviewerCompany(id),
+        onSuccess: (_data, id) => {
+            queryClient.removeQueries({ queryKey: QUERY_KEYS.interviews.company(id) })
+            queryClient.invalidateQueries({ queryKey: QUERY_KEYS.interviews.companies() })
+        },
+    })
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// AI Interview Assistant
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Send a message to the AI interview assistant (internal staff only).
+ * Returns a markdown explanation and an array of generated interview questions.
+ */
+export function useAiChat() {
+    return useMutation({
+        mutationFn: (message: string) => interviewerService.aiChat(message),
     })
 }

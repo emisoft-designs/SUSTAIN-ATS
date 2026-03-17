@@ -9,26 +9,35 @@ import {
     WrittenAssessment,
     AvailabilitySlot,
     RescheduleRequest,
+    InterviewerCompany,
+    InterviewerCompanyWritePayload,
+    AiChatResponse,
 } from "@/types/interview.types"
 
 // ─── Route map ────────────────────────────────────────────────────────────────
-// GET    /api/v1/interviews/processes/                     list processes
-// GET    /api/v1/interviews/processes/{id}/                retrieve
+// GET    /api/v1/interviews/processes/                        list processes
+// GET    /api/v1/interviews/processes/{id}/                   retrieve
 // POST   /api/v1/interviews/processes/{id}/select-questions/
 // POST   /api/v1/interviews/processes/{id}/schedule-live/
 // GET|POST /api/v1/interviews/live/
 // GET|PATCH|DELETE /api/v1/interviews/live/{id}/
-// POST   /api/v1/interviews/live/{id}/select-slot/         (candidate)
-// POST   /api/v1/interviews/live/{id}/reschedule/          (candidate)
-// POST   /api/v1/interviews/live/{id}/score/               (interviewer)
-// GET    /api/v1/interviews/live/{id}/reschedule-requests/ (internal)
-// GET    /api/v1/interviews/assessments/                   list assessments
-// GET    /api/v1/interviews/assessments/{id}/              retrieve
-// POST   /api/v1/interviews/assessments/{id}/submit/       (candidate)
-// GET    /api/v1/interviews/interviewer-profiles/          (admin) list
-// GET    /api/v1/interviews/interviewer-profiles/{id}/     (admin) retrieve
-// GET    /api/v1/interviews/interviewer-profiles/me/       own profile
-// PATCH  /api/v1/interviews/interviewer-profiles/me/       update own
+// POST   /api/v1/interviews/live/{id}/select-slot/            (candidate)
+// POST   /api/v1/interviews/live/{id}/reschedule/             (candidate)
+// POST   /api/v1/interviews/live/{id}/score/                  (interviewer)
+// GET    /api/v1/interviews/live/{id}/reschedule-requests/    (internal)
+// GET    /api/v1/interviews/assessments/                      list assessments
+// GET    /api/v1/interviews/assessments/{id}/                 retrieve
+// POST   /api/v1/interviews/assessments/{id}/submit/          (candidate)
+// GET    /api/v1/interviews/interviewer-profiles/             (admin) list
+// GET    /api/v1/interviews/interviewer-profiles/{id}/        (admin) retrieve
+// GET    /api/v1/interviews/interviewer-profiles/me/          own profile
+// PATCH  /api/v1/interviews/interviewer-profiles/me/          update own
+// GET    /api/v1/interviews/interviewer-companies/            list (any auth)
+// GET    /api/v1/interviews/interviewer-companies/{id}/       retrieve (any auth)
+// POST   /api/v1/interviews/interviewer-companies/            create (admin only)
+// PATCH  /api/v1/interviews/interviewer-companies/{id}/       update (admin only)
+// DELETE /api/v1/interviews/interviewer-companies/{id}/       delete (admin only)
+// POST   /api/v1/interviews/ai-chat/                         AI assistant chat (internal staff)
 
 // ── Local types (bridge from backend serializer → frontend) ───────────────────
 
@@ -51,6 +60,14 @@ export interface WrittenAssessmentAnswer {
     submitted_at: string
 }
 
+export interface InterviewerCompanySummary {
+    id: string
+    name: string
+    location: string
+    industry?: string
+    logo_url?: string
+}
+
 export interface InterviewerProfile {
     id: string
     user: string
@@ -62,8 +79,10 @@ export interface InterviewerProfile {
     years_of_experience: number
     max_interviews_per_week: number
     is_available: boolean
+    is_consulting_firm: boolean
     bio: string
     linkedin: string
+    company?: InterviewerCompanySummary | null
     total_interviews_conducted: number
     avg_score_given: number
     created_at: string
@@ -79,6 +98,8 @@ export interface InterviewerProfileUpdatePayload {
     is_available?: boolean
     bio?: string
     linkedin?: string
+    /** UUID of an InterviewerCompany to link (admin / self-update) */
+    company?: string | null
 }
 
 export interface ScheduleLivePayload {
@@ -248,5 +269,54 @@ export const interviewerService = {
         data: InterviewerProfileUpdatePayload
     ): Promise<InterviewerProfile> {
         return apiClient.patch("/interviews/interviewer-profiles/me/", data)
+    },
+
+    // ── Interviewer companies ─────────────────────────────────────────────────
+    // Companies are created automatically on interviewer registration.
+    // GET is open to any authenticated user; write actions are admin-only.
+
+    /** List all interviewer/consulting companies. */
+    async listInterviewerCompanies(
+        params?: Record<string, unknown>
+    ): Promise<PaginatedResponse<InterviewerCompany>> {
+        return apiClient.get("/interviews/interviewer-companies/", { params })
+    },
+
+    /** Retrieve a single interviewer company by ID. */
+    async getInterviewerCompany(id: string): Promise<InterviewerCompany> {
+        return apiClient.get(`/interviews/interviewer-companies/${id}/`)
+    },
+
+    /** Admin: create a new consulting company record. */
+    async createInterviewerCompany(
+        data: InterviewerCompanyWritePayload
+    ): Promise<InterviewerCompany> {
+        return apiClient.post("/interviews/interviewer-companies/", data)
+    },
+
+    /** Admin: partial-update a consulting company record. */
+    async updateInterviewerCompany(
+        id: string,
+        data: Partial<InterviewerCompanyWritePayload>
+    ): Promise<InterviewerCompany> {
+        return apiClient.patch(`/interviews/interviewer-companies/${id}/`, data)
+    },
+
+    /** Admin: permanently delete a consulting company record. */
+    async deleteInterviewerCompany(id: string): Promise<void> {
+        return apiClient.delete(`/interviews/interviewer-companies/${id}/`)
+    },
+
+    // ── AI Interview Assistant ────────────────────────────────────────────────
+
+    /**
+     * Send a message to the AI interview assistant.
+     * Returns a markdown explanation and an array of generated interview questions.
+     *
+     * @example
+     *   interviewerService.aiChat("Generate 5 behavioral questions for a senior engineer")
+     */
+    async aiChat(message: string): Promise<AiChatResponse> {
+        return apiClient.post<AiChatResponse>("/interviews/ai-chat/", { message })
     },
 }
