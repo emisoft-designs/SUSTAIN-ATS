@@ -152,7 +152,8 @@ class CandidateLanguage(BaseModel):
     proficiency = models.CharField(max_length=20, choices=Level.choices)
 
     class Meta:
-        db_table = 'candidate_languages'
+        db_table        = 'candidate_languages'
+        unique_together = ('candidate', 'language')
 
 
 class CandidateVideo(BaseModel):

@@ -31,8 +31,8 @@ def get_supabase_client():
     try:
         from supabase import create_client, Client
         client: Client = create_client(
-            settings.SUPABASE_URL,
-            settings.SUPABASE_ANON_KEY,
+            supabase_key=settings.SUPABASE_URL,
+            supabase_url=settings.SUPABASE_ANON_KEY,
         )
         logger.debug("supabase_client_initialized")
         return client
@@ -55,8 +55,8 @@ def get_supabase_admin_client():
     try:
         from supabase import create_client, Client
         client: Client = create_client(
-            settings.SUPABASE_URL,
-            settings.SUPABASE_SERVICE_ROLE_KEY,
+            supabase_url=settings.SUPABASE_URL,
+            supabase_key=settings.SUPABASE_ANON_KEY,
         )
         logger.debug("supabase_admin_client_initialized")
         return client

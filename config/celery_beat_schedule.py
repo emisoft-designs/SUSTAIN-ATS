@@ -52,6 +52,13 @@ BEAT_SCHEDULE = {
         'schedule': crontab(minute='*/60'),  # every hour
     },
 
+    # ── Account deletion cleanup (daily at 3:30am) ────────────────────────────
+    # Finds accounts whose 30-day grace period has elapsed and anonymises them.
+    'users.cleanup_pending_deletions': {
+        'task':     'apps.users.tasks.cleanup_pending_deletions',
+        'schedule': crontab(hour=3, minute=30),
+    },
+
     # NOTE: 'generate-analytics-snapshot' conflicts with 'analytics.take_platform_stats_snapshot'
     # (both scheduled at midnight). Either: 
     # a) Remove this entry if generate_daily_snapshot duplicates take_platform_stats_snapshot

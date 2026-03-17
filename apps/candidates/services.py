@@ -199,7 +199,7 @@ class BackgroundCheckService:
     # # These validate internal profile data.  Swap in a third-party provider
     # # (Checkr, Sterling, etc.) by replacing just these two methods.
 
-@classmethod
+    @classmethod
     def run_checks(
         cls,
         candidate,
@@ -236,11 +236,30 @@ class BackgroundCheckService:
             return verification
 
         profile = candidate.candidate_profile
-        
+
         # ── Wrap entire run in a transaction to prevent partial-state reads ─────
         with transaction.atomic():
             return cls._run_checks_inner(verification, profile, triggered_by, force)
-        
+
+    # ── Check implementations ─────────────────────────────────────────────────
+    # These validate internal profile data.  Swap in a third-party provider
+    # (Checkr, Sterling, etc.) by replacing just these two methods.
+
+    @classmethod
+    def _run_checks_inner(cls, verification, profile, triggered_by, force):
+        """
+        Atomic inner implementation — called only from run_checks() inside a
+        transaction.atomic() block.
+
+        Runs all sub-checks, writes logs, syncs overall_status, and returns
+        the updated CandidateVerification.
+        """
+        from .models import CandidateVerification, VerificationCheckLog
+
+        # ── Mark in-progress ─────────────────────────────────────────────────
+        verification.overall_status = CandidateVerification.Status.IN_PROGRESS
+        verification.save(update_fields=['overall_status', 'updated_at'])
+
         # ── Education ────────────────────────────────────────────────────────
         edu_hash = CandidateVerification.compute_education_hash(profile)
         if not force and cls._sub_still_valid(verification, 'education', edu_hash):
@@ -289,23 +308,10 @@ class BackgroundCheckService:
         verification.save(update_fields=['overall_status', 'last_checked_at', 'updated_at'])
 
         logger.info(
-            f"[BGCheck] Candidate {candidate.id} → overall={verification.overall_status}"
+            f"[BGCheck] Candidate {profile.user_id} → overall={verification.overall_status}"
         )
 
-        # Caller (the Celery task) decides what to do with the result.
         return verification
-
-    # ── Check implementations ─────────────────────────────────────────────────
-    # These validate internal profile data.  Swap in a third-party provider
-    # (Checkr, Sterling, etc.) by replacing just these two methods.
-
-    @classmethod
-    def _run_checks_inner(cls, verification, profile, triggered_by, force):
-        """Atomic inner implementation - called only from run_checks()"""
-        from .models import CandidateVerification, VerificationCheckLog
-        # ── Mark in-progress ─────────────────────────────────────────────────
-        verification.overall_status = CandidateVerification.Status.IN_PROGRESS
-        verification.save(update_fields=['overall_status', 'updated_at'])
 
     
     @staticmethod

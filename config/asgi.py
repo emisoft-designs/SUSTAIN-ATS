@@ -5,6 +5,8 @@ Merges WebSocket routes from:
   - chat          ws/chat/{room_id}/
   - interviews    ws/interviews/{interview_id}/
   - notifications ws/notifications/
+  - candidates    ws/cv-processing/
+  - analytics     ws/analytics/
 """
 import os
 import django
@@ -18,11 +20,13 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', DJANGO_SETTINGS_MODULE)
 django.setup()
 
 # Import routing modules after setup to avoid AppRegistryNotReady
-from apps.chats.routing       import websocket_urlpatterns as chat_ws
-from apps.interviews.routing   import websocket_urlpatterns as interview_ws
+from apps.chats.routing         import websocket_urlpatterns as chat_ws
+from apps.interviews.routing    import websocket_urlpatterns as interview_ws
 from apps.notifications.routing import websocket_urlpatterns as notification_ws
+from apps.candidates.routing    import websocket_urlpatterns as candidates_ws
+from apps.analytics.routing     import websocket_urlpatterns as analytics_ws
 
-all_websocket_urlpatterns = notification_ws + chat_ws + interview_ws
+all_websocket_urlpatterns = notification_ws + chat_ws + interview_ws + candidates_ws + analytics_ws
 
 
 application = ProtocolTypeRouter({

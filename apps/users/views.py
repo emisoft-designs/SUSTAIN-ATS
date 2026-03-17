@@ -38,11 +38,11 @@ from rest_framework.views import APIView
 
 from core.permissions import IsAdminUser
 from core.pagination import StandardPagination
-from .services import AuthService
+from .services import AuthService, AccountDeletionService
 from .serializers import (
     UserSerializer, UserUpdateSerializer, RegisterSerializer,
     LoginSerializer, TokenRefreshSerializer, PasswordResetSerializer,
-    AdminCreateUserSerializer,
+    AdminCreateUserSerializer, UserPreferenceSerializer,
 )
 
 User = get_user_model()
@@ -418,10 +418,12 @@ class UserViewSet(viewsets.ModelViewSet):
             return UserUpdateSerializer
         if self.action == "admin_create":
             return AdminCreateUserSerializer
+        if self.action in ("preferences", "update_preferences"):
+            return UserPreferenceSerializer
         return UserSerializer
 
     def get_permissions(self):
-        if self.action in ("me", "update_me"):
+        if self.action in ("me", "update_me", "preferences", "update_preferences"):
             return [IsAuthenticated()]
         return super().get_permissions()
 
@@ -456,6 +458,58 @@ class UserViewSet(viewsets.ModelViewSet):
         logger.info("user_self_updated", extra={"user_id": str(request.user.id)})
         return Response(UserSerializer(request.user).data)
 
+    # ── User Preferences ──────────────────────────────────────────────────────
+
+    @action(detail=False, methods=["get"], url_path="me/preferences",
+            permission_classes=[IsAuthenticated])
+    def preferences(self, request):
+        """
+        GET /api/v1/users/users/me/preferences/
+
+        Returns the authenticated user's personalisation preferences.
+        The row is auto-created with sensible defaults if it doesn't exist yet.
+        """
+        from .models import UserPreference
+        pref, _ = UserPreference.objects.get_or_create(
+            user=request.user,
+            defaults=UserPreference.get_defaults(request.user.role),
+        )
+        return Response(UserPreferenceSerializer(pref).data)
+
+    @action(detail=False, methods=["patch"], url_path="me/preferences/update",
+            permission_classes=[IsAuthenticated])
+    def update_preferences(self, request):
+        """
+        PATCH /api/v1/users/users/me/preferences/update/
+
+        Partial-update the user's preferences.  Any omitted fields are left unchanged.
+
+        Example payloads:
+          {"theme": "dark"}
+          {"timezone": "Europe/London", "language": "fr"}
+          {"job_alert_preferences": {"alerts_enabled": true, "keywords": ["python", "ml"]}}
+          {"privacy_settings": {"show_phone": false}}
+          {"dashboard_layout": {"widgets": [{"id": "funnel", "visible": true, "order": 1}]}}
+        """
+        from .models import UserPreference
+        pref, _ = UserPreference.objects.get_or_create(
+            user=request.user,
+            defaults=UserPreference.get_defaults(request.user.role),
+        )
+        serializer = UserPreferenceSerializer(pref, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+
+        # Merge JSON fields (deep-merge) so partial updates don't wipe existing keys
+        for json_field in ('privacy_settings', 'job_alert_preferences', 'dashboard_layout'):
+            if json_field in request.data:
+                current = getattr(pref, json_field) or {}
+                current.update(serializer.validated_data[json_field])
+                serializer.validated_data[json_field] = current
+
+        serializer.save()
+        logger.info("user_preferences_updated", extra={"user_id": str(request.user.id)})
+        return Response(UserPreferenceSerializer(pref).data)
+
     @action(
         detail=False,
         methods=["post"],
@@ -475,17 +529,113 @@ class UserViewSet(viewsets.ModelViewSet):
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
+    # ── Self-service deletion ─────────────────────────────────────────────────
+
+    @action(detail=False, methods=["delete"], url_path="me/delete",
+            permission_classes=[IsAuthenticated])
+    def delete_me(self, request):
+        """
+        DELETE /api/v1/users/users/me/delete/
+
+        User requests soft-deletion of their own account.
+        The account remains fully active for 30 days.
+        Logging back in within that window automatically cancels the deletion.
+        After 30 days a scheduled Celery task anonymises the account permanently.
+        """
+        user = request.user
+        if user.is_pending_deletion:
+            return Response(
+                {"detail": (
+                    f"Your account is already scheduled for deletion on "
+                    f"{user.deletion_scheduled_at.strftime('%d %B %Y') if user.deletion_scheduled_at else 'soon'}. "
+                    f"Log in again or call /me/cancel-deletion/ to cancel."
+                )},
+                status=status.HTTP_409_CONFLICT,
+            )
+        AccountDeletionService.request_soft_delete(user, requested_by=user)
+        self._self_delete = False  # cookies NOT cleared yet — grace period active
+        return Response(
+            {"detail": (
+                "Your account has been scheduled for deletion in 30 days. "
+                "Simply log back in before that date to cancel this action."
+            )},
+            status=status.HTTP_200_OK,
+        )
+
+    @action(detail=False, methods=["post"], url_path="me/cancel-deletion",
+            permission_classes=[IsAuthenticated])
+    def cancel_my_deletion(self, request):
+        """
+        POST /api/v1/users/users/me/cancel-deletion/
+
+        Explicitly cancel a pending account deletion within the 30-day grace period.
+        Note: simply logging in is enough to cancel — this endpoint is for
+        clients that want an explicit confirmation step.
+        """
+        cancelled = AccountDeletionService.cancel_deletion(request.user)
+        if cancelled:
+            return Response({"detail": "Account deletion cancelled. Your account is fully active."})
+        return Response(
+            {"detail": "No pending deletion found for this account."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    # ── Admin soft-delete actions ─────────────────────────────────────────────
+
+    @action(detail=True, methods=["post"], url_path="soft-delete",
+            permission_classes=[IsAuthenticated, IsAdminUser])
+    def admin_soft_delete(self, request, pk=None):
+        """
+        POST /api/v1/users/users/{id}/soft-delete/
+
+        Admin schedules a user's account for deletion with a 30-day grace period.
+        A notification is sent to the user warning them of the upcoming deletion.
+        The user can log back in within 30 days to cancel automatically.
+        """
+        target = self.get_object()
+        if target.is_pending_deletion:
+            return Response(
+                {"detail": "This account is already scheduled for deletion."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        AccountDeletionService.request_soft_delete(target, requested_by=request.user)
+        return Response(
+            {"detail": f"Account for {target.email} scheduled for deletion in 30 days."}
+        )
+
+    @action(detail=True, methods=["post"], url_path="cancel-deletion",
+            permission_classes=[IsAuthenticated, IsAdminUser])
+    def admin_cancel_deletion(self, request, pk=None):
+        """
+        POST /api/v1/users/users/{id}/cancel-deletion/
+
+        Admin cancels a pending deletion for a user.
+        """
+        target = self.get_object()
+        cancelled = AccountDeletionService.cancel_deletion(target)
+        if cancelled:
+            return Response({"detail": f"Deletion cancelled for {target.email}."})
+        return Response(
+            {"detail": "No pending deletion found for this account."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    # ── Hard delete (super_admin only) ────────────────────────────────────────
+
     def destroy(self, request, *args, **kwargs):
         """
         DELETE /api/v1/users/users/{id}/
-        Removes from Django AND Supabase Auth.
-        Sets _self_delete = True so finalize_response() clears cookies when
+
+        Hard-deletes a user from Django AND Supabase Auth.
+        Super Admin only — this is immediate and irreversible.
+        For a 30-day grace-period deletion use POST /{id}/soft-delete/ instead.
+
+        Sets _self_delete flag so finalize_response() clears cookies when
         the authenticated user is deleting their own account.
         """
         instance     = self.get_object()
         supabase_uid = str(instance.supabase_uid) if instance.supabase_uid else None
 
-        # Flag for finalize_response() — must be set before return
         self._self_delete = (instance.pk == request.user.pk)
 
         self.perform_destroy(instance)

@@ -112,7 +112,6 @@ class SupabaseJWTAuthentication(BaseAuthentication):
         """
         try:
             unverified_header = jwt.get_unverified_header(token)
-            print(f"Unverified Header: {unverified_header}")
 
             alg = unverified_header.get("alg")
 
@@ -206,18 +205,23 @@ class SupabaseJWTAuthentication(BaseAuthentication):
 
         except User.DoesNotExist:
             try:
-                user = User.objects.create_user(
+                user, created = User.objects.get_or_create(
                     supabase_uid=supabase_uid,
-                    email=email,
-                    first_name=user_metadata.get("first_name", ""),
-                    last_name=user_metadata.get("last_name", ""),
-                    role=user_metadata.get("role", User.Role.CANDIDATE),
-                    is_active=True,
+                    defaults={
+                        "email": email,
+                        "first_name": user_metadata.get("first_name", ""),
+                        "last_name": user_metadata.get("last_name", ""),
+                        "role": user_metadata.get("role", User.Role.CANDIDATE),
+                        "is_active": True,
+                    },
                 )
-                # Signal in users/signals.py handles profile creation
-                logger.info("user_auto_created_from_supabase", extra={
-                    "supabase_uid": supabase_uid, "email": email,
-                })
+                user.set_unusable_password()
+                if created:
+                    user.save(update_fields=["password"])
+                    # Signal in users/signals.py handles profile creation
+                    logger.info("user_auto_created_from_supabase", extra={
+                        "supabase_uid": supabase_uid, "email": email,
+                    })
                 return user
             except Exception as exc:
                 logger.error("user_create_from_token_failed", extra={

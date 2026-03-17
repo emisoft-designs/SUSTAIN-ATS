@@ -1,5 +1,5 @@
 """
-server/apps/chat/views.py
+apps/chats/views.py
 """
 import logging
 from rest_framework import viewsets, status
@@ -8,24 +8,25 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 
 from core.mixins import ActionResponseMixin, LoggingMixin
-from .models import ChatRoom, ChatMessage
+from .models import ChatRoom
 from .serializers import ChatRoomSerializer, ChatMessageSerializer
+from .services import ChatService
 
-logger = logging.getLogger('apps.chat')
+logger = logging.getLogger('apps.chats')
 
 
 class ChatRoomViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSet):
     """
     Chat rooms between candidates and recruiters.
+
+    All list/create/retrieve operations are scoped to the authenticated user.
+    Messages are accessed via the nested /rooms/{id}/messages/ and /rooms/{id}/send/ actions.
     """
     serializer_class   = ChatRoomSerializer
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        user = self.request.user
-        return ChatRoom.objects.filter(
-            candidate=user
-        ) | ChatRoom.objects.filter(recruiter=user)
+        return ChatService.get_rooms_for_user(self.request.user)
 
     def get_serializer_context(self):
         ctx = super().get_serializer_context()
@@ -33,33 +34,34 @@ class ChatRoomViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSet):
         return ctx
 
     def perform_create(self, serializer):
-        serializer.save()
-        logger.info(f"ChatRoom created by {self.request.user.id}")
+        room, created = ChatService.get_or_create_room(
+            candidate=serializer.validated_data.get('candidate'),
+            recruiter=serializer.validated_data.get('recruiter'),
+            application=serializer.validated_data.get('application'),
+        )
+        serializer.instance = room
 
     @action(detail=True, methods=['get'], url_path='messages')
     def list_messages(self, request, pk=None):
-        """Retrieve all messages in a chat room."""
+        """Retrieve all messages in a chat room and mark unread ones as read."""
         room = self.get_object()
-        msgs = room.messages.select_related('sender').order_by('created_at')
-        # Mark incoming messages as read
-        msgs.exclude(sender=request.user).update(read=True)
+        msgs = ChatService.get_messages(room, reader=request.user)
         return Response(ChatMessageSerializer(msgs, many=True).data)
 
     @action(detail=True, methods=['post'], url_path='send')
     def send_message(self, request, pk=None):
         """Send a message in this chat room."""
         room    = self.get_object()
-        content = request.data.get('content', '').strip()
-        if not content:
-            return self.error_response("Message content cannot be empty.")
+        content = request.data.get('content', '')
         try:
-            msg = ChatMessage.objects.create(room=room, sender=request.user, content=content)
-            logger.info(f"Message sent by {request.user.id} in room {room.id}")
+            msg = ChatService.send_message(room, sender=request.user, content=content)
             return self.success_response(
                 data=ChatMessageSerializer(msg).data,
                 message="Message sent.",
                 status_code=status.HTTP_201_CREATED,
             )
+        except ValueError as exc:
+            return self.error_response(str(exc))
         except Exception as exc:
             logger.error(f"Message send failed: {exc}", exc_info=True)
             return self.error_response("Failed to send message.")

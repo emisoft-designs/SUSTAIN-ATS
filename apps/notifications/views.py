@@ -175,6 +175,11 @@ class NotificationTemplateViewSet(LoggingMixin, ActionResponseMixin, viewsets.Mo
         if not title or not message:
             return self.error_response("'title' and 'message' are required.")
 
+        if notif_type not in Notification.Type.values:
+            return self.error_response(
+                f"'notification_type' must be one of: {Notification.Type.values}."
+            )
+
         from .services import NotificationService
         if role:
             NotificationService.send_to_role(role, notif_type, title, message, priority=priority)

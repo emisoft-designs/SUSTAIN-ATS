@@ -8,7 +8,7 @@ apps/matching/services.py — Full AI matching pipeline:
 import logging
 from django.utils import timezone
 from django.conf import settings
-from apps.core.exceptions import EmbeddingGenerationError
+from core.exceptions import EmbeddingGenerationError
 
 logger = logging.getLogger('apps.matching')
 
@@ -168,10 +168,16 @@ def llm_review_candidate(job, candidate_profile) -> dict:
     """
     Step 3: LLM generates structured justification + recommendation.
     Returns dict with keys: justification, strengths, gaps, recommendation, confidence.
+
+    Uses LangChain init_chat_models — provider and model are set via the
+    LLM_MODEL Django setting (e.g. "anthropic:claude-haiku-4-5-20251001").
+    The relevant API key (ANTHROPIC_API_KEY etc.) is read automatically by
+    LangChain from environment variables loaded at Django startup.
     """
     try:
-        import anthropic
-        client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+        from langchain.chat_models import init_chat_models
+        from langchain_core.messages import HumanMessage
+        from langchain_core.output_parsers import JsonOutputParser
 
         job_text       = build_job_post_text(job)
         candidate_text = build_candidate_profile_text(candidate_profile)
@@ -184,24 +190,20 @@ JOB POSTING:
 CANDIDATE PROFILE:
 {candidate_text}
 
-Respond in valid JSON with these exact keys:
+Respond ONLY with valid JSON, no markdown or commentary:
 {{
   "justification": "2-3 sentence overall assessment",
-  "strengths": ["strength 1", "strength 2", ...],
-  "gaps": ["gap 1", "gap 2", ...],
+  "strengths": ["strength 1", "strength 2"],
+  "gaps": ["gap 1", "gap 2"],
   "recommendation": "strong_match | match | weak_match | no_match",
-  "confidence": 0.0 to 1.0
+  "confidence": 0.85
 }}"""
 
-        message = client.messages.create(
-            model='claude-opus-4-5',
-            max_tokens=512,
-            messages=[{'role': 'user', 'content': prompt}],
-        )
-
-        import json
-        result = json.loads(message.content[0].text)
+        llm    = init_chat_models(settings.LLM_MODEL, temperature=0)
+        chain  = llm | JsonOutputParser()
+        result = chain.invoke([HumanMessage(content=prompt)])
         return result
+
     except Exception as exc:
         logger.warning(f"LLM review failed for candidate {candidate_profile.id}: {exc}")
         return {

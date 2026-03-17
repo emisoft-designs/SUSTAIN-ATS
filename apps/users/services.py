@@ -4,7 +4,6 @@
 # =============================================================================
 
 import logging
-from django.conf import settings
 from django.contrib.auth import get_user_model
 from .supabase_client import get_supabase_client, get_supabase_admin_client
 
@@ -15,136 +14,171 @@ logger = logging.getLogger(__name__)
 class AuthService:
     """
     All authentication operations delegate to Supabase Auth.
-    Django Account records are created/updated on first JWT verification.
+
+    Registration flow
+    ─────────────────
+    Supabase Auth provisioning is handled by the users app post_save signal
+    (signals.py → _create_supabase_auth).  register() creates the Django
+    Account; the signal handles Supabase automatically for any account that
+    lacks a supabase_uid at creation time.
+
+    Org data flow  [UPDATED]
+    ────────────────────────
+    role='recruiter'
+      org_name + org_location → _pending_org_data → recruiters app signal
+      → Company + RecruiterProfile
+
+    role='interviewer'  [ADDED]
+      is_consulting_firm=True + org_name + org_location → _pending_org_data
+      → interviews app signal → InterviewerCompany + InterviewerProfile.company
+
+      is_consulting_firm=False → _pending_org_data not set → bare profile
+      (individual/internal interviewer, no company affiliation)
+
+    _pending_org_data now carries is_consulting_firm so the interviews signal
+    can distinguish consulting firms from individuals without needing to
+    re-inspect the user instance.
+
+    _pending_org_data lifecycle (unchanged):
+      • Born  — attached to the unsaved instance in register()
+      • Read  — consumed by app-specific post_save signals
+      • Dies  — garbage-collected with the instance after save() returns
+      • Never persisted to the database
     """
 
     @staticmethod
-    def register(email: str, password: str, first_name: str, last_name: str, role: str = "candidate",
-                 email_confirm: bool = False) -> dict:
+    def register(email: str, password: str, first_name: str, last_name: str,
+                 role: str = "candidate", email_confirm: bool = False,
+                 org_name: str = '', org_location: str = '',
+                 is_consulting_firm: bool = False) -> dict:
         """
-        Register a new user:
-        1. Create in Supabase Auth (handles email verification)
-        2. Create Django Account with role + profile data (via user_metadata)
-        3. Return Supabase session tokens
+        Register a new user.
 
-        Universal registration — works for all roles.
-        email_confirm=False  →  public self-registration (Supabase sends confirmation email)
-        email_confirm=True   →  admin-created users (confirmed immediately, no email needed)
-        
-        Access control is the caller's responsibility — this method is role-agnostic.
-        
-        Note: Supabase will send a confirmation email if email confirmation is
-        enabled in your project (Project Settings → Auth → Email Confirmation).
+        REVISED FLOW:
+          1. Create the Django Account (supabase_uid left empty intentionally).
+          2. The users app post_save signal fires → _create_supabase_auth().
+          3. Role-specific signals fire:
+               recruiter   → recruiters/signals.py → Company + RecruiterProfile
+               interviewer → interviews/signals.py → InterviewerCompany (if firm)
+                             + InterviewerProfile.company patch
+          4. Return registration response — no tokens; caller redirects to sign-in.
+
+        PREVIOUS FLOW (preserved for reference):
+          Supabase sign_up / admin.create_user was called here directly,
+          then the Django Account was created with the returned supabase_uid.
+
+        is_consulting_firm  [ADDED]
+          Only meaningful when role='interviewer'.  When True, _pending_org_data
+          includes the flag so the interviews signal knows to create a company.
+          Validated and enforced by RegisterSerializer before this is called.
+
+        org_name / org_location
+          Required for role='recruiter'.
+          Required for role='interviewer' when is_consulting_firm=True.
+          Always empty string for other roles (stripped by RegisterSerializer).
+
+        email_confirm=False  → public self-registration  (signal uses sign_up)
+        email_confirm=True   → admin-created users        (signal uses admin.create_user)
         """
-        supabase = get_supabase_client()
-        admin_client = get_supabase_admin_client()
+
+        # ── PREVIOUS: Supabase was called here directly ────────────────────
+        # supabase = get_supabase_client()
+        # admin_client = get_supabase_admin_client()
+        #
+        # if email_confirm:
+        #     response = admin_client.auth.admin.create_user({...})
+        #     supabase_uid = str(response.user.id)
+        #     session      = None
+        # else:
+        #     response = supabase.auth.sign_up({...})
+        #     supabase_uid = str(response.user.id)
+        #     session      = response.session
+        # ──────────────────────────────────────────────────────────────────
 
         try:
-            if email_confirm:
-                # Admin path — use service_role key, skip email confirmation
-                response = admin_client.auth.admin.create_user({
-                    "email": email,
-                    "password": password,
-                    "email_confirm": True,
-                    "user_metadata": {
-                        "first_name": first_name,
-                        "last_name":  last_name,
-                        "role":       role,
-                    },
-                })
-                supabase_uid = str(response.user.id)
-                session      = None
-            else:
-                response = supabase.auth.sign_up({
-                    "email": email,
-                    "password": password,
-                    "options": {
-                        "data": {
-                            # Stored in Supabase user_metadata and embedded in JWT
-                            "first_name": first_name,
-                            "last_name": last_name,
-                            "role": role,
-                        }
-                    }
-                })
-
-                if not response.user:
-                    raise ValueError("Registration failed — no user returned.")
-
-                supabase_uid = str(response.user.id)
-                session      = response.session
-
-            # Create Django Account immediately so it exists even before first API call
             try:
-                user = User.objects.get(supabase_uid=supabase_uid)
+                user = User.objects.get(email=email)
             except User.DoesNotExist:
-                user = User.objects.create_user(
-                    supabase_uid=supabase_uid,
-                    email= email,
-                    first_name= first_name,
-                    last_name= last_name,
-                    role= role,
-                    is_verified= email_confirm
+                user = User(
+                    email      =email,
+                    first_name =first_name,
+                    last_name  =last_name,
+                    role       =role,
+                    is_verified=email_confirm,
                 )
-            
-            if user and (user.first_name != first_name or user.last_name != last_name):
+                # ── Ephemeral attributes consumed by post_save signals ─────
+                # _pending_plain_password → users signal → Supabase Auth
+                user._pending_plain_password = password
+
+                # _pending_org_data → role-specific signals → Company / Profile
+                # recruiter: always set when org_name present
+                # interviewer: only set when is_consulting_firm=True
+                if role == User.Role.RECRUITER and org_name and org_location:
+                    user._pending_org_data = {
+                        'org_name':     org_name.strip(),
+                        'org_location': org_location.strip(),
+                    }
+                elif (role == User.Role.INTERVIEWER
+                      and is_consulting_firm
+                      and org_name
+                      and org_location):
+                    user._pending_org_data = {
+                        'org_name':          org_name.strip(),
+                        'org_location':      org_location.strip(),
+                        'is_consulting_firm': True,         # consumed by interviews signal
+                    }
+                # ─────────────────────────────────────────────────────────
+
+                user.set_unusable_password()
+                user.save()   # ← all signals fire here
+
+            if user.first_name != first_name or user.last_name != last_name:
                 user.first_name = first_name
-                user.last_name = last_name
+                user.last_name  = last_name
                 user.save(update_fields=["first_name", "last_name", "updated_at"])
 
             logger.info("user_registered", extra={
-                "supabase_uid": supabase_uid,
-                "email": email,
-                "role": role,
-                "path": "admin" if email_confirm else "public",
+                "supabase_uid":      str(user.supabase_uid) if user.supabase_uid else None,
+                "email":             email,
+                "role":              role,
+                "path":              "admin" if email_confirm else "public",
+                "has_org_data":      bool(org_name),
+                "is_consulting_firm": is_consulting_firm,
             })
+
+            # ── PREVIOUS: tokens returned immediately on registration ──────
+            # We no longer return tokens — users are redirected to sign-in.
+            # result["access_token"]  = session.access_token
+            # result["refresh_token"] = session.refresh_token
+            # ──────────────────────────────────────────────────────────────
 
             result = {
                 "user": {
-                    "id":               str(user.id),
-                    "supabase_uid":     supabase_uid,
-                    "email":            user.email,
-                    "first_name":       user.first_name,
-                    "last_name":        user.last_name,
-                    "role":             user.role,
-                    "is_verified":      user.is_verified,
+                    "id":          str(user.id),
+                    "email":       user.email,
+                    "first_name":  user.first_name,
+                    "last_name":   user.last_name,
+                    "role":        user.role,
+                    "is_verified": user.is_verified,
                 },
+                "message": (
+                    "User created successfully."
+                    if email_confirm
+                    else "Registration successful. Please check your email to confirm your account."
+                ),
             }
-
-            if email_confirm:
-                # Admin-created — no session, just confirm success
-                result["message"] = "User created successfully."
-            elif session:
-                # Public — email confirmation off, session returned immediately
-                result["message"]       = "Registration successful."
-                result["access_token"]  = session.access_token
-                result["refresh_token"] = session.refresh_token
-                result["token_type"]    = "bearer"
-                result["expires_in"]    = session.expires_in
-            else:
-                # Public — email confirmation on, no session yet
-                result["message"] = "Registration successful. Please check your email to confirm your account."
-
-            # If email confirmation is off, a session is returned immediately
-            # if response.session:
-            #     result["access_token"] = response.session.access_token
-            #     result["refresh_token"] = response.session.refresh_token
-            #     result["token_type"] = "bearer"
-            #     result["expires_in"] = response.session.expires_in
-
             return result
 
         except ValueError:
             raise
-        
+
+        # ── PREVIOUS: Supabase rollback was needed here ────────────────────
+        # Because Supabase was called before Django, a failed Django write
+        # left an orphaned Supabase account.  The signal approach eliminates
+        # this — Supabase is provisioned after the Django commit.
+        # ──────────────────────────────────────────────────────────────────
+
         except Exception as exc:
-            # Rollback Supabase entry if Django write failed (admin path only)
-            if email_confirm and 'supabase_uid' in locals():
-                try:
-                    admin_client.auth.admin.delete_user(supabase_uid)
-                    logger.warning("supabase_user_rolled_back", extra={"supabase_uid": supabase_uid})
-                except Exception:
-                    logger.critical("supabase_orphan_user", extra={"supabase_uid": supabase_uid})
             logger.error("registration_failed", extra={"email": email, "error": str(exc)})
             raise ValueError(AuthService._clean_supabase_error(str(exc)))
 
@@ -158,27 +192,28 @@ class AuthService:
         supabase = get_supabase_client()
         try:
             response = supabase.auth.sign_in_with_password({
-                "email": email,
+                "email":    email,
                 "password": password,
             })
 
             if not response.session:
                 raise ValueError("Login failed — no session returned.")
 
-            # Ensure Django user exists and is up to date
             supabase_uid = str(response.user.id)
             try:
                 user = User.objects.get(supabase_uid=supabase_uid)
             except User.DoesNotExist:
                 user = User.objects.create_user(
                     supabase_uid=supabase_uid,
-                    email=email,
-                    first_name=response.user.user_metadata.get("first_name", ""),
-                    last_name=response.user.user_metadata.get("last_name", ""),
-                    role=response.user.user_metadata.get("role", User.Role.CANDIDATE),
+                    email       =email,
+                    first_name  =response.user.user_metadata.get("first_name", ""),
+                    last_name   =response.user.user_metadata.get("last_name", ""),
+                    role        =response.user.user_metadata.get("role", User.Role.CANDIDATE),
                 )
-            
-            # Mark email as verified if Supabase confirms it
+
+            if user.is_pending_deletion:
+                AccountDeletionService.cancel_deletion(user)
+
             if response.user.email_confirmed_at and not user.is_verified:
                 user.is_verified = True
                 user.save(update_fields=["is_verified", "updated_at"])
@@ -186,146 +221,99 @@ class AuthService:
             logger.info("user_logged_in", extra={"supabase_uid": supabase_uid})
 
             return {
-                "access_token": response.session.access_token,
+                "access_token":  response.session.access_token,
                 "refresh_token": response.session.refresh_token,
-                "token_type": "bearer",
-                "expires_in": response.session.expires_in,
+                "token_type":    "bearer",
+                "expires_in":    response.session.expires_in,
                 "user": {
-                    "id": str(user.id),
+                    "id":           str(user.id),
                     "supabase_uid": supabase_uid,
-                    "email": user.email,
-                    "first_name": user.first_name,
-                    "last_name": user.last_name,
-                    "full_name": user.get_full_name(),
-                    "role": user.role,
-                    "is_verified": user.is_verified,
+                    "email":        user.email,
+                    "first_name":   user.first_name,
+                    "last_name":    user.last_name,
+                    "full_name":    user.get_full_name(),
+                    "role":         user.role,
+                    "is_verified":  user.is_verified,
                 },
             }
 
         except Exception as exc:
             logger.warning("login_failed", extra={"email": email, "error": str(exc)})
-            raise ValueError(self._clean_supabase_error(str(exc)))
+            raise ValueError(AuthService._clean_supabase_error(str(exc)))
 
     @staticmethod
     def refresh_token(refresh_token: str) -> dict:
-        """
-        Exchange a Supabase refresh token for a new access token pair.
-        Client should call this when the access token expires (typically 1 hour).
-        Refresh tokens are single-use — Supabase rotates them on each use.
-        """
         supabase = get_supabase_client()
         try:
             response = supabase.auth.refresh_session(refresh_token)
-
             if not response.session:
                 raise ValueError("Token refresh failed.")
-
             logger.info("token_refreshed")
-
             return {
-                "access_token": response.session.access_token,
+                "access_token":  response.session.access_token,
                 "refresh_token": response.session.refresh_token,
-                "token_type": "bearer",
-                "expires_in": response.session.expires_in,
+                "token_type":    "bearer",
+                "expires_in":    response.session.expires_in,
             }
-
         except Exception as exc:
             logger.warning("token_refresh_failed", extra={"error": str(exc)})
-            raise ValueError(self._clean_supabase_error(str(exc)))
+            raise ValueError(AuthService._clean_supabase_error(str(exc)))
 
     @staticmethod
     def logout(access_token: str) -> None:
-        """
-        Sign out from Supabase — revokes all refresh tokens for the session.
-        The access token remains valid until it expires (stateless JWT).
-        Clients should discard both tokens after calling this.
-        """
-        supabase = get_supabase_client()
+        admin_client = get_supabase_admin_client()
         try:
-            # sign_out with scope='global' revokes all sessions for the user.
-            # Avoid set_session() with an empty refresh token — SDK v2 raises on invalid pairs.
-            supabase.auth.admin  # no-op check that client is initialised
-            supabase.auth.sign_out()  # revokes current session on the anon client
+            admin_client.auth.admin.sign_out(access_token)
             logger.info("user_logged_out")
         except Exception as exc:
-            # Non-critical — log but don't raise (token will expire anyway)
             logger.warning("logout_partial_failure", extra={"error": str(exc)})
 
     @staticmethod
     def request_password_reset(email: str) -> None:
-        """Trigger Supabase password reset email."""
         supabase = get_supabase_client()
         try:
             from django.conf import settings as dj_settings
-            redirect_url = getattr(dj_settings, "PASSWORD_RESET_REDIRECT_URL",
-                                   f"{dj_settings.SUPABASE_URL}/auth/v1/callback")
+            redirect_url = getattr(
+                dj_settings, "PASSWORD_RESET_REDIRECT_URL",
+                f"{dj_settings.SUPABASE_URL}/auth/v1/callback",
+            )
             supabase.auth.reset_password_for_email(email, {"redirect_to": redirect_url})
             logger.info("password_reset_requested", extra={"email": email})
         except Exception as exc:
             logger.warning("password_reset_failed", extra={"email": email, "error": str(exc)})
             raise ValueError(AuthService._clean_supabase_error(str(exc)))
 
-    # @staticmethod
-    # def admin_create_user(email: str, password: str, first_name: str, last_name: str, role: str) -> dict:
-    #     """
-    #     Admin creates a user directly (bypasses email confirmation).
-    #     Uses service_role key — only callable by admin/super_admin users.
-    #     """
-    #     admin_client = get_supabase_admin_client()
-    #     try:
-    #         response = admin_client.auth.admin.create_user({
-    #             "email": email,
-    #             "password": password,
-    #             "email_confirm": True,  # Skip email confirmation for admin-created users
-    #             "user_metadata": {
-    #                 "first_name": first_name,
-    #                 "last_name": last_name,
-    #                 "role": role,
-    #             }
-    #         })
+    @staticmethod
+    def admin_create_user(email: str, password: str, first_name: str,
+                          last_name: str, role: str, department: str = '',
+                          org_name: str = '', org_location: str = '',
+                          is_consulting_firm: bool = False) -> dict:
+        """
+        Admin creates an internal user account (bypasses email confirmation).
 
-    #         supabase_uid = str(response.user.id)
-    #         try:
-    #             try:
-    #                 user = User.objects.get(supabase_uid=supabase_uid)
-    #             except User.DoesNotExist:
-    #                 user = User.objects.create_user(
-    #                     supabase_uid=supabase_uid,
-    #                     email= email,
-    #                     first_name= first_name,
-    #                     last_name= last_name,
-    #                     role= role,
-    #                     is_verified= True,
-    #                 )
-
-    #         except Exception as django_exc:
-    #             # Django write failed — clean up orphaned Supabase user to maintain consistency
-    #             logger.error(
-    #                 "admin_create_user_django_failed_rolling_back_supabase",
-    #                 extra={"supabase_uid": supabase_uid, 
-    #                        "error": str(django_exc)}               
-    #                     )
-    #             try:
-    #                 admin_client.auth.admin.delete_user(supabase_uid)
-    #             except Exception:
-    #                 logger.critical(
-    #                     "supabase_orphan_user_cleanup_failed",
-    #                     extra={"supabase_uid": supabase_uid}
-    #                 )
-    #                 raise ValueError("User creation failed. Please try again.")
-    #             logger.info("admin_created_user", extra={"supabase_uid": supabase_uid, "role": role})
-    #             return {"id": str(user.id), "supabase_uid": supabase_uid, "email": email, "role": role}
-
-    #         logger.info("admin_created_user", extra={"supabase_uid": supabase_uid, "role": role})
-    #         return {"id": str(user.id), "supabase_uid": supabase_uid, "email": email, "role": role}
-
-    #     except Exception as exc:
-    #         logger.error("admin_create_user_failed", extra={"email": email, "error": str(exc)})
-    #         raise ValueError(AuthService._clean_supabase_error(str(exc)))
+        is_consulting_firm  [ADDED]
+          Optional for admin-created interviewer accounts. When True and
+          org fields are provided, the signal links the InterviewerCompany.
+          When absent/False, the profile is created without company — admin
+          can correct via admin panel.
+        """
+        result = AuthService.register(
+            email             =email,
+            password          =password,
+            first_name        =first_name,
+            last_name         =last_name,
+            role              =role,
+            email_confirm     =True,
+            org_name          =org_name,
+            org_location      =org_location,
+            is_consulting_firm=is_consulting_firm,
+        )
+        if department:
+            User.objects.filter(id=result['user']['id']).update(department=department)
+        return result
 
     @staticmethod
     def _clean_supabase_error(error_str: str) -> str:
-        """Strip verbose Supabase SDK wrapper text for clean API error messages."""
         if "Invalid login credentials" in error_str:
             return "Invalid email or password."
         if "User already registered" in error_str:
@@ -334,6 +322,155 @@ class AuthService:
             return "Please confirm your email address before logging in."
         if "Password should be" in error_str:
             return "Password does not meet requirements."
-        # Return the last sentence of the error for generic cases
         parts = error_str.strip().rstrip(".").split(".")
         return parts[-1].strip() if parts else "An error occurred."
+
+
+# =============================================================================
+# Account deletion service  [UNCHANGED]
+# =============================================================================
+
+class AccountDeletionService:
+    GRACE_PERIOD_DAYS = 30
+
+    @classmethod
+    def request_soft_delete(cls, user, requested_by=None) -> None:
+        from django.utils import timezone
+        from datetime import timedelta
+
+        now       = timezone.now()
+        scheduled = now + timedelta(days=cls.GRACE_PERIOD_DAYS)
+
+        user.is_pending_deletion   = True
+        user.deletion_requested_at = now
+        user.deletion_scheduled_at = scheduled
+        user.save(update_fields=[
+            'is_pending_deletion', 'deletion_requested_at',
+            'deletion_scheduled_at', 'updated_at',
+        ])
+
+        is_self     = requested_by is None or requested_by.id == user.id
+        actor_label = 'You' if is_self else f'An administrator ({requested_by.get_full_name()})'
+
+        logger.info(
+            f"Account deletion requested for user {user.id}; "
+            f"scheduled={scheduled.isoformat()}; "
+            f"actor={'self' if is_self else str(requested_by.id)}"
+        )
+
+        try:
+            from apps.notifications.tasks import send_notification
+            send_notification.delay(
+                user_id          =str(user.id),
+                notification_type='account_deletion_scheduled',
+                title            ='Account Scheduled for Deletion',
+                message          =(
+                    f'{actor_label} requested account deletion. '
+                    f'Your account will be permanently closed on '
+                    f'{scheduled.strftime("%d %B %Y")}. '
+                    f'Log back in before that date to cancel.'
+                ),
+                data={
+                    'deletion_scheduled_at': scheduled.isoformat(),
+                    'grace_period_days':     cls.GRACE_PERIOD_DAYS,
+                },
+                priority='urgent',
+            )
+        except Exception as exc:
+            logger.warning(f"Deletion notification failed for user {user.id}: {exc}")
+
+        try:
+            from apps.analytics.services import AuditService
+            AuditService.log(
+                actor        =requested_by or user,
+                action       ='account.deletion_requested',
+                category     ='user',
+                resource_type='User',
+                resource_id  =user.id,
+                details      ={
+                    'scheduled_at': scheduled.isoformat(),
+                    'initiated_by': 'self' if is_self else str(requested_by.id),
+                },
+            )
+        except Exception:
+            pass
+
+    @classmethod
+    def cancel_deletion(cls, user) -> bool:
+        if not user.is_pending_deletion:
+            return False
+
+        user.is_pending_deletion   = False
+        user.deletion_requested_at = None
+        user.deletion_scheduled_at = None
+        user.save(update_fields=[
+            'is_pending_deletion', 'deletion_requested_at',
+            'deletion_scheduled_at', 'updated_at',
+        ])
+        logger.info(f"Account deletion cancelled for user {user.id}")
+
+        try:
+            from apps.notifications.tasks import send_notification
+            send_notification.delay(
+                user_id          =str(user.id),
+                notification_type='account_deletion_cancelled',
+                title            ='Account Deletion Cancelled',
+                message          =(
+                    'Your account deletion has been cancelled. '
+                    'Your account is now fully active again.'
+                ),
+                data    ={},
+                priority='high',
+            )
+        except Exception as exc:
+            logger.warning(f"Cancellation notification failed for user {user.id}: {exc}")
+
+        return True
+
+    @classmethod
+    def execute_deletion(cls, user) -> None:
+        from django.utils import timezone
+
+        original_supabase_uid = str(user.supabase_uid) if user.supabase_uid else None
+        uid_suffix = str(user.id).replace('-', '')[:8]
+
+        _safe     = lambda s, maxlen: s[:maxlen]
+        new_first = _safe(user.first_name, 133) + f'-DELETED-{uid_suffix}'
+        new_last  = _safe(user.last_name,  133) + f'-DELETED-{uid_suffix}'
+        new_email = f'deleted.{str(user.id)}@noreply.internal'
+
+        user.first_name           = new_first
+        user.last_name            = new_last
+        user.email                = new_email
+        user.supabase_uid         = None
+        user.is_active            = False
+        user.is_pending_deletion  = False
+        user.deletion_executed_at = timezone.now()
+        user.save(update_fields=[
+            'first_name', 'last_name', 'email', 'supabase_uid',
+            'is_active', 'is_pending_deletion', 'deletion_executed_at', 'updated_at',
+        ])
+
+        logger.info(f"Account deletion executed for user {user.id}; PII anonymised.")
+
+        try:
+            admin_client = get_supabase_admin_client()
+            if original_supabase_uid:
+                admin_client.auth.admin.delete_user(original_supabase_uid)
+        except Exception as exc:
+            logger.warning(
+                f"Supabase deletion failed after anonymisation for {user.id}: {exc}"
+            )
+
+        try:
+            from apps.analytics.services import AuditService
+            AuditService.log(
+                actor        =None,
+                action       ='account.deletion_executed',
+                category     ='user',
+                resource_type='User',
+                resource_id  =user.id,
+                details      ={'triggered_by': 'celery_cleanup_task'},
+            )
+        except Exception:
+            pass

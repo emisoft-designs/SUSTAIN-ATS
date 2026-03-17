@@ -1,0 +1,128 @@
+# docker-compose.yaml — SUSTAIN-ATS Server
+#
+# Services:
+#   redis        — broker, result backend, cache, and channel layer
+#   web          — Django/Daphne ASGI server (HTTP + WebSocket) — internal only
+#   nginx        — reverse proxy / load balancer (mirrors K8s nginx ingress)
+#   celery       — Celery task worker
+#   celery-beat  — Celery periodic task scheduler
+#
+# Usage:
+#   docker compose up --build              # start all services (single web pod)
+#   docker compose up --scale web=3        # simulate K8s load balancing locally
+#   docker compose up web                  # start only the web server (+ redis)
+#   docker compose logs -f celery          # tail celery worker logs
+#   docker compose down -v                 # stop and remove volumes
+#
+# nginx mirrors the K8s ingress (k8s-guide.yaml → ingress.yaml):
+#   - Round-robin load balancing across scaled web replicas
+#   - WebSocket Upgrade headers (ws/chat/, ws/interviews/, ws/notifications/)
+#   - Static/media files served directly without hitting Python
+#   - Buffers slow clients so Daphne handles only complete requests
+
+services:
+
+  # ── Redis ──────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    command: redis-server --appendonly yes
+
+  # ── nginx — reverse proxy + load balancer ──────────────────────────────────
+  # Single entry point on port 80; mirrors the K8s nginx ingress controller.
+  # Scale web replicas:  docker compose up --scale web=3
+  # nginx round-robins across all `web` containers automatically via Docker DNS.
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - staticfiles_data:/app/staticfiles:ro
+      - media_data:/app/media:ro
+    depends_on:
+      web:
+        condition: service_healthy
+
+  # ── Django / Daphne — ASGI web server ──────────────────────────────────────
+  # Not exposed externally — nginx is the only ingress point.
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: web
+    restart: unless-stopped
+    # No `ports` — traffic comes through nginx only.
+    # In dev (docker-compose.override.yaml), port 8000 is re-exposed for direct access.
+    env_file:
+      - .env
+    environment:
+      # Override Redis URLs to use the redis service hostname
+      REDIS_URL: redis://redis:6379
+    volumes:
+      - logs_data:/app/logs
+      - media_data:/app/media
+      - staticfiles_data:/app/staticfiles
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health/"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
+
+  # ── Celery Worker ──────────────────────────────────────────────────────────
+  celery:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: worker
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      REDIS_URL: redis://redis:6379
+    volumes:
+      - logs_data:/app/logs
+    depends_on:
+      redis:
+        condition: service_healthy
+      web:
+        condition: service_started
+
+  # ── Celery Beat (periodic tasks) ───────────────────────────────────────────
+  celery-beat:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: beat
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      REDIS_URL: redis://redis:6379
+    volumes:
+      - logs_data:/app/logs
+    depends_on:
+      redis:
+        condition: service_healthy
+      web:
+        condition: service_started
+
+volumes:
+  redis_data:
+  media_data:
+  logs_data:
+  staticfiles_data:    # shared between web (collectstatic) and nginx (file serving)

@@ -16,19 +16,39 @@ class SkillSerializer(serializers.ModelSerializer):
 
 
 class CandidateSkillSerializer(serializers.ModelSerializer):
-    skill    = SkillSerializer(read_only=True)
-    skill_id = serializers.UUIDField(write_only=True)
+    skill       = SkillSerializer(read_only=True)
+    skill_id    = serializers.UUIDField(write_only=True, required=False)
+    skill_name  = serializers.CharField(write_only=True, required=False, max_length=100)
 
     class Meta:
         model  = CandidateSkill
-        fields = ['id', 'skill', 'skill_id', 'level', 'years_experience']
+        fields = ['id', 'skill', 'skill_id', 'skill_name', 'level', 'years_experience']
+
+    def validate(self, attrs):
+        if not attrs.get('skill_id') and not attrs.get('skill_name'):
+            raise serializers.ValidationError(
+                'Provide either skill_id (UUID) or skill_name.'
+            )
+        return attrs
 
     def create(self, validated_data):
-        skill_id = validated_data.pop('skill_id')
-        try:
-            skill    = Skill.objects.get(id=skill_id)
-        except Skill.DoesNotExist:
-            raise serializers.ValidationError({'skill_id': f'Skill with id={skill_id} does not exist.'})
+        skill_id   = validated_data.pop('skill_id',   None)
+        skill_name = validated_data.pop('skill_name', None)
+
+        if skill_id:
+            try:
+                skill = Skill.objects.get(id=skill_id)
+            except Skill.DoesNotExist:
+                raise serializers.ValidationError(
+                    {'skill_id': f'Skill with id={skill_id} does not exist.'}
+                )
+        else:
+            # Normalise: strip whitespace, title-case for consistent deduplication
+            skill, _ = Skill.objects.get_or_create(
+                name__iexact=skill_name.strip(),
+                defaults={'name': skill_name.strip().title()},
+            )
+
         return CandidateSkill.objects.create(skill=skill, **validated_data)
 
 

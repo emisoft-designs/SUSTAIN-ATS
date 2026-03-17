@@ -48,7 +48,7 @@ from config.celery_beat_schedule import BEAT_SCHEDULE
 
 load_dotenv()
 
-BASE_DIR = Path(__file__).resolve().parent.parent.parent
+BASE_DIR = Path(__file__).resolve().parent.parent
 LOG_DIR = BASE_DIR / "logs"
 LOG_DIR.mkdir(exist_ok=True)
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
@@ -86,9 +86,10 @@ LOCAL_APPS = [
     "apps.analytics",
     "apps.admins",
     "apps.notifications",
+    "apps.home",
 ]
 
-INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
+INSTALLED_APPS = ["core"] + DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
@@ -164,6 +165,7 @@ DATABASES = {
         "PASSWORD": os.getenv("DB_PASSWORD"),
         "HOST": os.getenv("DB_HOST"),
         "PORT": os.getenv("DB_PORT"),
+        "CONN_MAX_AGE": 60,  # reuse connections for 60s — reduces DNS lookups per request
         "OPTIONS": {
             "sslmode": "require",  # Supabase requires SSL
         },
@@ -252,19 +254,35 @@ REST_FRAMEWORK = {
     "PAGE_SIZE": 20,
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "EXCEPTION_HANDLER": "core.exceptions.custom_exception_handler",
+    # Rate limiting — protect AI endpoints and general API
+    "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": "60/minute",
+        "user": "300/minute",
+        "ai_endpoints": "30/minute",   # applied explicitly on LLM-heavy views
+    },
 }
+
+# ---------------------------------------------------------------------------
+# Redis — single source of truth for all Redis-backed services
+# Set REDIS_URL=redis://redis:6379 in Docker; leave unset locally (falls back to localhost).
+# ---------------------------------------------------------------------------
+_REDIS_BASE = os.getenv("REDIS_URL", "redis://localhost:6379")
 
 # ---------------------------------------------------------------------------
 # Celery
 # ---------------------------------------------------------------------------
-CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", default="redis://localhost:6379/0")
-CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", default="redis://localhost:6379/1")
-CELERY_ACCEPT_CONTENT = ["json"]
+CELERY_BROKER_URL      = os.getenv("CELERY_BROKER_URL",     f"{_REDIS_BASE}/0")
+CELERY_RESULT_BACKEND  = os.getenv("CELERY_RESULT_BACKEND", f"{_REDIS_BASE}/1")
+CELERY_ACCEPT_CONTENT  = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
-CELERY_TIMEZONE = "UTC"
-CELERY_TASK_TRACK_STARTED = True
-CELERY_TASK_TIME_LIMIT = 300
+CELERY_TIMEZONE        = "UTC"
+CELERY_TASK_TRACK_STARTED   = True
+CELERY_TASK_TIME_LIMIT      = 300
 CELERY_TASK_SOFT_TIME_LIMIT = 240
 
 CELERY_BEAT_SCHEDULE = BEAT_SCHEDULE
@@ -275,7 +293,7 @@ CELERY_BEAT_SCHEDULE = BEAT_SCHEDULE
 CACHES = {
     'default': {
         'BACKEND': 'django_redis.cache.RedisCache',
-        'LOCATION': 'redis://localhost:6379/2' if DEBUG else os.getenv('REDIS_URL', 'redis://localhost:6379/2'),
+        'LOCATION': os.getenv("REDIS_CACHE_URL", f"{_REDIS_BASE}/2"),
         'OPTIONS': {'CLIENT_CLASS': 'django_redis.client.DefaultClient'},
         'TIMEOUT': 300,
     }
@@ -288,7 +306,8 @@ CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
         "CONFIG": {
-            "hosts": [os.getenv("REDIS_URL", 'redis://localhost:6379/2' if DEBUG else "redis://redis:6379/2")]
+            # Use a dedicated DB for channels — DB 2 is reserved for cache
+            "hosts": [os.getenv("REDIS_CHANNELS_URL", f"{_REDIS_BASE}/3")]
         },
     }
 }
@@ -386,6 +405,8 @@ LOGGING = {
             'maxBytes': 1024 * 1024 * 10,  # 10 MB
             'backupCount': 5,
             'formatter': 'verbose',
+            'encoding': 'utf-8',
+            'delay': True,
         },
         'error_file': {
             "level": "ERROR",
@@ -394,6 +415,8 @@ LOGGING = {
             "maxBytes": 1024 * 1024 * 5,
             "backupCount": 5,
             "formatter": "verbose",
+            "encoding": "utf-8",
+            "delay": True,
         },
     },
     'root': {
@@ -424,6 +447,6 @@ ATS_MATCH_TOP_K = 200          # initial vector similarity recall
 ATS_RERANK_TOP_K = 20          # after reranking
 ATS_LLM_REVIEW_TOP_K = 10      # LLM justification pass
 MATCH_STALE_HOURS = 24         # recompute if older than N hours
-EMBEDDING_DIMENSIONS = 1536 
+EMBEDDING_DIMENSIONS = 384   # all-MiniLM-L6-v2 produces 384-dim vectors
 RERANKER_MODEL = os.getenv("RERANKER_MODEL", default="cross-encoder/ms-marco-MiniLM-L-6-v2")
-LLM_MODEL = os.getenv("LLM_MODEL", default="gpt-4o-mini")
+LLM_MODEL = os.getenv("LLM_MODEL", default="google_genai:gemini-2.5-flash")

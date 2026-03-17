@@ -67,6 +67,9 @@ urlpatterns = [
     path(f'{API_V1}docs/', SpectacularSwaggerView.as_view(url_name='schema'), name='swagger-ui'),
     path(f'{API_V1}redoc/', SpectacularRedocView.as_view(url_name='schema'), name='redoc'),
 
+    # ── Home / Dashboard ──────────────────────────────────────────────────────
+    path(f'{API_V1}home/',          include('apps.home.urls', namespace='home')),
+
     # ── Health check ─────────────────────────────────────────────────────────────
     path("api/v1/health/", health_check, name="health-check"),
 ]

@@ -1,5 +1,17 @@
 """
 server/apps/interviews/views.py
+
+Changes  [ADDED]
+────────
+InterviewerCompanyViewSet  — CRUD for consulting company records.
+                             GET: any authenticated user.
+                             POST/PATCH/DELETE: admin only.
+
+InterviewerProfileViewSet  — get_serializer_class now routes to the updated
+                             InterviewerProfileUpdateSerializer which accepts
+                             company and is_consulting_firm fields.
+
+All other viewsets are unchanged.
 """
 import logging
 from django.shortcuts import get_object_or_404
@@ -10,11 +22,11 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 
 from core.mixins import ActionResponseMixin, LoggingMixin
-from core.permissions import IsInterviewer, IsInternalStaff, IsCandidate, IsRecruiterOrAdmin
+from core.permissions import IsInterviewer, IsInternalStaff, IsCandidate, IsRecruiterOrAdmin, IsAdminUser
 from .models import (
     InterviewProcess, QuestionBank, WrittenAssessment,
     LiveInterview, InterviewAvailabilitySlot, InterviewRescheduleRequest,
-    InterviewerProfile,
+    InterviewerProfile, InterviewerCompany,
 )
 from .serializers import (
     InterviewProcessSerializer, QuestionBankSerializer, QuestionSelectionSerializer,
@@ -22,18 +34,51 @@ from .serializers import (
     InterviewAvailabilitySlotSerializer, RescheduleRequestSerializer,
     HumanScoreSerializer, SlotSelectionSerializer,
     InterviewerProfileSerializer, InterviewerProfileUpdateSerializer,
+    InterviewerCompanySerializer, InterviewerCompanyWriteSerializer,  # [ADDED]
 )
 from .services import InterviewService
 
 logger = logging.getLogger('apps.interviews')
 
 
+# =============================================================================
+# NEW: Interviewer company viewset  [ADDED]
+# =============================================================================
+
+class InterviewerCompanyViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSet):
+    """
+    /api/v1/interviews/interviewer-companies/
+
+    GET    list/retrieve  — any authenticated user
+    POST   create         — admin only
+    PATCH  update         — admin only
+    DELETE destroy        — admin only
+
+    Companies are normally created automatically at interviewer registration
+    via the signal.  This endpoint allows manual creation (admin panel imports,
+    corrections) and provides the UUID needed for
+    PATCH /interviewer-profiles/me/ when linking an existing company.
+    """
+    queryset = InterviewerCompany.objects.prefetch_related('interviewers')
+
+    def get_serializer_class(self):
+        if self.action in ('create', 'update', 'partial_update'):
+            return InterviewerCompanyWriteSerializer
+        return InterviewerCompanySerializer
+
+    def get_permissions(self):
+        if self.action in ('create', 'update', 'partial_update', 'destroy'):
+            return [IsAdminUser()]
+        return [IsAuthenticated()]
+
+
+# =============================================================================
+# Unchanged viewsets
+# =============================================================================
+
 class InterviewProcessViewSet(LoggingMixin, ActionResponseMixin, viewsets.ReadOnlyModelViewSet):
-    """
-    Read-only overview of interview processes.
-    Interviewers and candidates can view their own processes.
-    """
-    queryset           = InterviewProcess.objects.select_related('application').prefetch_related(
+    """Read-only overview of interview processes."""
+    queryset = InterviewProcess.objects.select_related('application').prefetch_related(
         'question_bank', 'written_assessment', 'live_interviews',
     )
     serializer_class   = InterviewProcessSerializer
@@ -46,9 +91,10 @@ class InterviewProcessViewSet(LoggingMixin, ActionResponseMixin, viewsets.ReadOn
             return qs
         return qs.filter(application__candidate=user)
 
-    @action(detail=True, methods=['post'], permission_classes=[IsInterviewer, IsInternalStaff], url_path='select-questions')
+    @action(detail=True, methods=['post'],
+            permission_classes=[IsInterviewer, IsInternalStaff],
+            url_path='select-questions')
     def select_questions(self, request, pk=None):
-        """Interviewer selects questions from AI-generated bank."""
         process    = self.get_object()
         serializer = QuestionSelectionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -63,11 +109,12 @@ class InterviewProcessViewSet(LoggingMixin, ActionResponseMixin, viewsets.ReadOn
             logger.error(f"Question selection failed: {exc}", exc_info=True)
             return self.error_response("Failed to select questions.")
 
-    @action(detail=True, methods=['post'], permission_classes=[IsInternalStaff], url_path='schedule-live')
+    @action(detail=True, methods=['post'],
+            permission_classes=[IsInternalStaff],
+            url_path='schedule-live')
     def schedule_live_interview(self, request, pk=None):
-        """Schedule a live interview session with available time slots."""
-        process    = self.get_object()
-        slots      = request.data.get('slots', [])
+        process = self.get_object()
+        slots   = request.data.get('slots', [])
         try:
             interview = InterviewService.schedule_live_interview(
                 process=process,
@@ -87,10 +134,9 @@ class InterviewProcessViewSet(LoggingMixin, ActionResponseMixin, viewsets.ReadOn
 
 
 class LiveInterviewViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSet):
-    """
-    Manage live interview sessions.
-    """
-    queryset           = LiveInterview.objects.select_related('process').prefetch_related('panelists', 'availability_slots')
+    queryset = LiveInterview.objects.select_related('process').prefetch_related(
+        'panelists', 'availability_slots'
+    )
     serializer_class   = LiveInterviewSerializer
     permission_classes = [IsAuthenticated]
 
@@ -101,9 +147,9 @@ class LiveInterviewViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelView
             return qs
         return qs.filter(process__application__candidate=user)
 
-    @action(detail=True, methods=['post'], permission_classes=[IsCandidate], url_path='select-slot')
+    @action(detail=True, methods=['post'],
+            permission_classes=[IsCandidate], url_path='select-slot')
     def select_slot(self, request, pk=None):
-        """Candidate selects a preferred interview time slot."""
         interview  = self.get_object()
         serializer = SlotSelectionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -121,9 +167,9 @@ class LiveInterviewViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelView
             logger.error(f"Slot selection failed: {exc}", exc_info=True)
             return self.error_response("Failed to select slot.")
 
-    @action(detail=True, methods=['post'], permission_classes=[IsCandidate], url_path='reschedule')
+    @action(detail=True, methods=['post'],
+            permission_classes=[IsCandidate], url_path='reschedule')
     def request_reschedule(self, request, pk=None):
-        """Candidate requests to reschedule this interview."""
         interview  = self.get_object()
         serializer = RescheduleRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -142,9 +188,9 @@ class LiveInterviewViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelView
             logger.error(f"Reschedule request failed: {exc}", exc_info=True)
             return self.error_response("Failed to submit reschedule request.")
 
-    @action(detail=True, methods=['post'], permission_classes=[IsInterviewer], url_path='score')
+    @action(detail=True, methods=['post'],
+            permission_classes=[IsInterviewer], url_path='score')
     def submit_human_score(self, request, pk=None):
-        """Human interviewer submits their score for this live interview."""
         interview  = self.get_object()
         serializer = HumanScoreSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -163,17 +209,16 @@ class LiveInterviewViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelView
             logger.error(f"Human score submission failed: {exc}", exc_info=True)
             return self.error_response("Failed to submit score.")
 
-    @action(detail=True, methods=['get'], permission_classes=[IsInternalStaff], url_path='reschedule-requests')
+    @action(detail=True, methods=['get'],
+            permission_classes=[IsInternalStaff], url_path='reschedule-requests')
     def list_reschedule_requests(self, request, pk=None):
-        """List reschedule requests for this interview."""
         interview = self.get_object()
         requests  = InterviewRescheduleRequest.objects.filter(interview=interview)
         return Response(RescheduleRequestSerializer(requests, many=True).data)
 
 
 class WrittenAssessmentViewSet(LoggingMixin, ActionResponseMixin, viewsets.ReadOnlyModelViewSet):
-    """Candidates view and submit written assessments."""
-    queryset           = WrittenAssessment.objects.select_related('process').prefetch_related('answers')
+    queryset = WrittenAssessment.objects.select_related('process').prefetch_related('answers')
     serializer_class   = WrittenAssessmentSerializer
     permission_classes = [IsAuthenticated]
 
@@ -186,7 +231,6 @@ class WrittenAssessmentViewSet(LoggingMixin, ActionResponseMixin, viewsets.ReadO
 
     @action(detail=True, methods=['post'], url_path='submit')
     def submit(self, request, pk=None):
-        """Candidate submits their written assessment answers."""
         assessment = self.get_object()
         answers    = request.data.get('answers', [])
         if not answers:
@@ -200,7 +244,7 @@ class WrittenAssessmentViewSet(LoggingMixin, ActionResponseMixin, viewsets.ReadO
         except Exception as exc:
             logger.error(f"Assessment submission failed: {exc}", exc_info=True)
             return self.error_response("Failed to submit assessment.")
-    
+
 
 class InterviewerProfileViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSet):
     """
@@ -208,32 +252,40 @@ class InterviewerProfileViewSet(LoggingMixin, ActionResponseMixin, viewsets.Mode
     GET    /api/v1/interviews/interviewer-profiles/me/     — interviewer: own profile
     PATCH  /api/v1/interviews/interviewer-profiles/me/     — interviewer: update own
     GET    /api/v1/interviews/interviewer-profiles/{id}/   — admin: detail
+
+    The me/ PATCH now accepts company (UUID) and is_consulting_firm to allow
+    interviewers to self-link to a consulting company post-registration.
     """
-    queryset           = InterviewerProfile.objects.select_related('user').all()
+    queryset           = InterviewerProfile.objects.select_related('user', 'company').all()
     serializer_class   = InterviewerProfileSerializer
     permission_classes = [IsAuthenticated, IsInternalStaff]
 
     def get_serializer_class(self):
-        if self.action in ('update', 'partial_update', 'update_me'):
+        if self.action in ('update', 'partial_update', 'me') and self.request.method == 'PATCH':
             return InterviewerProfileUpdateSerializer
         return InterviewerProfileSerializer
 
     def get_permissions(self):
-        if self.action in ('me', 'update_me'):
+        if self.action in ('me',):
             return [IsAuthenticated()]
         return super().get_permissions()
 
     @action(detail=False, methods=['get', 'patch'], url_path='me')
     def me(self, request):
         """Interviewer reads or updates their own profile."""
-        profile, _ = InterviewerProfile.objects.get_or_create(user=request.user)
+        profile, _ = InterviewerProfile.objects.select_related('company').get_or_create(
+            user=request.user
+        )
         if request.method == 'GET':
             return Response(InterviewerProfileSerializer(profile).data)
+
         serializer = InterviewerProfileUpdateSerializer(
             profile, data=request.data, partial=True
         )
         serializer.is_valid(raise_exception=True)
         serializer.save()
+        # Refresh to get the nested company populated for the response
+        profile.refresh_from_db()
         return self.success_response(
             data=InterviewerProfileSerializer(profile).data,
             message='Profile updated.',

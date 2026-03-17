@@ -1,16 +1,98 @@
-# Python-generated files
+# =============================================================================
+# .gitignore — SUSTAIN ATS Server
+# =============================================================================
+
+# ── Python ────────────────────────────────────────────────────────────────────
 __pycache__/
 *.py[oc]
+*.pyd
+*.pyo
 build/
 dist/
 wheels/
-*.egg-info
+*.egg-info/
+.eggs/
+*.egg
+MANIFEST
 
-# Virtual environments
-.venv
+# ── Virtual environments ──────────────────────────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
 .env.delete
-.env
 .delete/
 
-#Ignore vscode AI rules
-.github\instructions\codacy.instructions.md
+# ── Secrets & environment ─────────────────────────────────────────────────────
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+certs/
+
+# ── Django ────────────────────────────────────────────────────────────────────
+*.sqlite3
+staticfiles/
+media/
+db.sqlite3
+
+# ── Logs (generated at runtime) ───────────────────────────────────────────────
+logs/
+*.log
+
+# ── Testing & coverage ────────────────────────────────────────────────────────
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml
+.tox/
+
+# ── IDEs ─────────────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+*.swn
+*~
+
+# ── OS ────────────────────────────────────────────────────────────────────────
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# ── uv / pip ──────────────────────────────────────────────────────────────────
+.uv/
+pip-wheel-metadata/
+
+# ── MyPy / type-checkers ──────────────────────────────────────────────────────
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pytype/
+
+# ── Jupyter ───────────────────────────────────────────────────────────────────
+.ipynb_checkpoints/
+
+# ── Docs build artefacts ──────────────────────────────────────────────────────
+docs/_build/
+site/
+
+# ── Seed output (dev credentials — never commit) ──────────────────────────────
+seed_credentials.json
+
+# ── Celery beat schedule (runtime, changes on every restart) ──────────────────
+celerybeat-schedule
+celerybeat-schedule-shm
+celerybeat-schedule-wal
+
+# ── Misc ──────────────────────────────────────────────────────────────────────
+*.tmp
+*.bak
+*.orig
+.github/instructions/codacy.instructions.md

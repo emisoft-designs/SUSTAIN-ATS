@@ -6,7 +6,6 @@ All endpoints require IsAuthenticated.  Board-specific endpoints
 additionally require IsInternalStaff or a board role check.
 """
 import logging
-import logging
 from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 from rest_framework.decorators import action
@@ -19,7 +18,6 @@ from django.db.models import Count, Avg, Q
 
 from core.permissions import IsInternalStaff, IsRecruiterOrAdmin
 from core.mixins import ActionResponseMixin, LoggingMixin
-from core.permissions import IsInternalStaff, IsRecruiterOrAdmin
 from core.pagination import StandardPagination
 
 from .models import (

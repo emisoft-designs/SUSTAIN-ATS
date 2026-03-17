@@ -1,0 +1,42 @@
+# docker-compose.override.yaml — Development overrides
+#
+# Automatically merged by `docker compose up` — no extra flags needed.
+# DO NOT use in production.
+#
+# What this does:
+#   - Mounts your local source into the container so edits are live immediately
+#   - Preserves the container's .venv (anonymous volume shadows the bind mount)
+#   - Switches web to Django's runserver (auto-reloads on file save)
+#   - Celery/beat pick up code changes on restart (watchmedo not needed for beat)
+#   - Re-exposes port 8000 for direct access (bypass nginx during debugging)
+#
+# Access in dev:
+#   http://localhost/      → via nginx (same as prod/K8s flow)
+#   http://localhost:8000/ → direct to Django runserver (bypass nginx)
+
+services:
+
+  web:
+    entrypoint: ["python", "manage.py"]
+    command: ["runserver", "0.0.0.0:8000"]
+    ports:
+      - "8000:8000"             # direct access for dev debugging
+    volumes:
+      - .:/app                  # live source mount
+      - /app/.venv              # keep container's venv, don't overwrite with host
+      - /app/staticfiles        # keep container's staticfiles
+    environment:
+      DEBUG: "True"
+    # Give runserver time to wait for DB (up to 30s) + Django startup
+    healthcheck:
+      start_period: 90s
+
+  celery:
+    volumes:
+      - .:/app
+      - /app/.venv
+
+  celery-beat:
+    volumes:
+      - .:/app
+      - /app/.venv

@@ -1,8 +1,8 @@
 # =============================================================================
-# .dockerignore — Keeps the build context lean and secure
+# .dockerignore — Keeps the Docker build context lean and secure
 # =============================================================================
 
-# Python
+# ── Python ────────────────────────────────────────────────────────────────────
 __pycache__/
 *.py[cod]
 *.pyo
@@ -13,56 +13,73 @@ dist/
 build/
 .eggs/
 wheels/
-*.egg-info
+*.egg
 
-# Virtual environments
+# ── Virtual environments ──────────────────────────────────────────────────────
 .venv/
 venv/
 env/
+ENV/
 
-# Secrets — NEVER copy into image
+# ── Secrets — NEVER copy into image ──────────────────────────────────────────
 .env
 .env.*
 !.env.example
 .env.delete
+*.pem
+*.key
+secrets/
+certs/
 
-# Version control
+# ── Version control ───────────────────────────────────────────────────────────
 .git/
 .gitignore
+.gitattributes
 
-# Test & coverage
+# ── Test & coverage ───────────────────────────────────────────────────────────
 .pytest_cache/
 .coverage
 htmlcov/
 coverage.xml
+.tox/
+tests/
 
-# IDE
+# ── IDEs ─────────────────────────────────────────────────────────────────────
 .vscode/
 .idea/
 *.swp
 *.swo
 
-# OS
+# ── OS ────────────────────────────────────────────────────────────────────────
 .DS_Store
 Thumbs.db
 
-# Logs (generated at runtime, not needed in image)
+# ── Logs (generated at runtime, not needed in image) ─────────────────────────
 logs/
 *.log
 
-# Static/media (generated at runtime)
+# ── Static / media (generated at runtime or served via CDN) ──────────────────
 staticfiles/
 media/
 
-# Docker files themselves
+# ── Django local DB ───────────────────────────────────────────────────────────
+*.sqlite3
+
+# ── Docker files themselves ───────────────────────────────────────────────────
 docker-compose*.yml
 Dockerfile*
 docker/
+.dockerignore
 
-# Docs
+# ── Documentation ─────────────────────────────────────────────────────────────
 *.md
 docs/
 
-#Ignore vscode AI rules
-.github\instructions\codacy.instructions.md
-.delete
+# ── Type-checker caches ───────────────────────────────────────────────────────
+.mypy_cache/
+.pytype/
+
+# ── Misc ──────────────────────────────────────────────────────────────────────
+.delete/
+k8s-guide.yaml
+.github/

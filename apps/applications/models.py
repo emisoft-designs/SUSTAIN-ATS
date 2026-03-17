@@ -98,7 +98,7 @@ class ApplicationStageLog(models.Model):
     application = models.ForeignKey(Application, on_delete=models.CASCADE, related_name='stage_logs')
     from_stage  = models.CharField(max_length=20)
     to_stage    = models.CharField(max_length=20)
-    changed_by  = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
+    changed_by  = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
     notes       = models.TextField(blank=True)
     changed_at  = models.DateTimeField(auto_now_add=True)
 

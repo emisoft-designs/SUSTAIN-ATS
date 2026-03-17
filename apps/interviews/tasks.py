@@ -1,56 +1,66 @@
 """
-apps/interviews/tasks.py — Async interview tasks
+apps/interviews/tasks.py — Async interview AI tasks
+
+All LLM calls use LangChain's init_chat_models so the model provider is
+configurable via the LLM_MODEL env var (e.g. "google_genai:gemini-2.5-flash").
+LangChain reads the relevant API key automatically from the environment
+(GOOGLE_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY).
+load_dotenv() is called by settings.py at Django startup, which covers
+both the web process and Celery workers.
 """
+import json
 import logging
 from celery import shared_task
 
 logger = logging.getLogger('apps.interviews')
 
 
+def _get_llm():
+    """Return a configured chat model via LangChain's init_chat_models."""
+    from langchain.chat_models import init_chat_models
+    from django.conf import settings
+    model_id = getattr(settings, "LLM_MODEL", "google_genai:gemini-2.5-flash")
+    return init_chat_models(model_id, temperature=0)
+
+
 @shared_task(bind=True, max_retries=3)
 def generate_interview_questions(self, process_id: str):
     """
     Use AI to generate a question bank for an interview process.
-    Questions are split into written + verbal types.
+    Questions are split into written (4) and verbal (6) types.
     """
     try:
-        from django.conf import settings
-        import anthropic
-        import json
+        from langchain_core.messages import HumanMessage
+        from langchain_core.output_parsers import JsonOutputParser
         from .models import InterviewProcess, QuestionBank
 
-        process     = InterviewProcess.objects.select_related(
+        process = InterviewProcess.objects.select_related(
             'application__job', 'application__candidate'
         ).get(id=process_id)
 
-        job         = process.application.job
-        candidate   = process.application.candidate
+        job = process.application.job
 
         prompt = f"""You are a senior recruiter generating interview questions.
 
 JOB: {job.title} at {job.company_name}
-REQUIREMENTS: {', '.join(job.requirements[:5]) if job.requirements else 'Not specified'}
+DEPARTMENT: {job.department or 'Not specified'}
 EXPERIENCE LEVEL: {job.experience_level}
+REQUIRED SKILLS: {', '.join(job.required_skills[:8]) if job.required_skills else 'Not specified'}
+REQUIREMENTS: {', '.join(job.requirements[:5]) if job.requirements else 'Not specified'}
 
 Generate exactly 10 interview questions:
-- 4 written assessment questions (type: "written")
-- 6 live interview questions (type: "verbal")
+- 4 written assessment questions (type: "written") — deep, thoughtful, answerable in text
+- 6 live interview questions (type: "verbal") — conversational, technical or behavioural
 
-Respond ONLY with a valid JSON array:
+Respond ONLY with a valid JSON array, no markdown, no commentary:
 [
   {{"question": "...", "type": "written"}},
-  {{"question": "...", "type": "verbal"}},
-  ...
+  {{"question": "...", "type": "verbal"}}
 ]"""
 
-        client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
-        message = client.messages.create(
-            model='claude-opus-4-5',
-            max_tokens=1024,
-            messages=[{'role': 'user', 'content': prompt}],
-        )
-
-        questions = json.loads(message.content[0].text)
+        llm   = _get_llm()
+        chain = llm | JsonOutputParser()
+        questions = chain.invoke([HumanMessage(content=prompt)])
 
         bulk = [
             QuestionBank(
@@ -73,44 +83,40 @@ Respond ONLY with a valid JSON array:
 @shared_task(bind=True, max_retries=3)
 def grade_written_assessment(self, assessment_id: str):
     """
-    AI grades each written assessment answer.
+    AI grades each written assessment answer and computes an overall score.
     """
     try:
-        from django.conf import settings
-        import anthropic
-        import json
+        from langchain_core.messages import HumanMessage
+        from langchain_core.output_parsers import JsonOutputParser
         from .models import WrittenAssessment
 
         assessment = WrittenAssessment.objects.prefetch_related(
             'answers__question',
         ).select_related('process__application__job').get(id=assessment_id)
 
-        job    = assessment.process.application.job
-        client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
-        total  = 0
+        job   = assessment.process.application.job
+        llm   = _get_llm()
+        chain = llm | JsonOutputParser()
+        total = 0
 
         for answer in assessment.answers.all():
-            prompt = f"""Grade this written assessment answer out of 10.
+            prompt = f"""Grade this written assessment answer for a {job.title} role.
 
-Job: {job.title}
 Question: {answer.question.question}
-Answer: {answer.answer}
+Candidate Answer: {answer.answer}
 
-Respond ONLY with JSON:
-{{"score": 7.5, "comment": "Brief constructive feedback"}}"""
+Score out of 10 and provide brief constructive feedback.
+Respond ONLY with valid JSON, no markdown:
+{{"score": 7.5, "comment": "Brief constructive feedback here"}}"""
 
             try:
-                msg    = client.messages.create(
-                    model='claude-opus-4-5', max_tokens=256,
-                    messages=[{'role': 'user', 'content': prompt}],
-                )
-                result = json.loads(msg.content[0].text)
-                answer.ai_score   = result.get('score', 0)
+                result = chain.invoke([HumanMessage(content=prompt)])
+                answer.ai_score   = float(result.get('score', 0))
                 answer.ai_comment = result.get('comment', '')
                 answer.save(update_fields=['ai_score', 'ai_comment'])
                 total += answer.ai_score
             except Exception as exc:
-                logger.warning(f"Answer grading failed: {exc}")
+                logger.warning(f"Answer grading failed for answer {answer.id}: {exc}")
 
         answers_count = assessment.answers.count()
         if answers_count:
@@ -128,12 +134,11 @@ Respond ONLY with JSON:
 @shared_task(bind=True, max_retries=2)
 def review_candidate_video(self, video_id: str):
     """
-    AI reviews a candidate's self-introduction video (via transcript).
+    AI reviews a candidate's self-introduction video via its transcript.
     """
     try:
-        from django.conf import settings
-        import anthropic
-        import json
+        from langchain_core.messages import HumanMessage
+        from langchain_core.output_parsers import JsonOutputParser
         from apps.candidates.models import CandidateVideo
 
         video = CandidateVideo.objects.select_related('candidate__user').get(id=video_id)
@@ -142,31 +147,30 @@ def review_candidate_video(self, video_id: str):
             logger.warning(f"No transcript for video {video_id}; skipping review.")
             return
 
-        client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+        prompt = f"""Review this candidate's self-introduction video transcript and score it.
 
-        prompt = f"""Review this candidate's self-introduction video transcript.
+Transcript:
+{video.transcript[:3000]}
 
-Transcript: {video.transcript[:2000]}
-
-Score out of 10 and provide feedback. Respond ONLY with JSON:
+Evaluate communication clarity, professionalism, and overall impression.
+Respond ONLY with valid JSON, no markdown:
 {{
   "score": 7.0,
-  "communication": "Clear and confident",
-  "professionalism": "Professional",
-  "key_strengths": ["strength1"],
-  "areas_to_improve": ["area1"]
+  "communication": "Clear and confident delivery",
+  "professionalism": "Professional tone and presentation",
+  "key_strengths": ["strength 1", "strength 2"],
+  "areas_to_improve": ["area 1"]
 }}"""
 
-        msg    = client.messages.create(
-            model='claude-opus-4-5', max_tokens=512,
-            messages=[{'role': 'user', 'content': prompt}],
-        )
-        result = json.loads(msg.content[0].text)
-        video.ai_score   = result.get('score', 0)
+        llm    = _get_llm()
+        chain  = llm | JsonOutputParser()
+        result = chain.invoke([HumanMessage(content=prompt)])
+
+        video.ai_score    = float(result.get('score', 0))
         video.ai_feedback = result
-        video.reviewed   = True
+        video.reviewed    = True
         video.save(update_fields=['ai_score', 'ai_feedback', 'reviewed'])
-        logger.info(f"Video {video_id} AI-reviewed. Score: {video.ai_score}")
+        logger.info(f"Video {video_id} reviewed. Score: {video.ai_score}")
 
     except Exception as exc:
         logger.error(f"review_candidate_video failed for {video_id}: {exc}", exc_info=True)

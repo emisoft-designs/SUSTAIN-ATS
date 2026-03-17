@@ -1,5 +1,6 @@
 """
 apps/candidates/tasks.py
+CV processing pipeline is in process_cv_with_llm() at the bottom of this file.
 
 The Celery task run_background_check is the ONLY place that crosses the
 candidates ↔ applications boundary.
@@ -200,3 +201,292 @@ def _send_result_notification(candidate_id: str, verification):
     except Exception as exc:
         logger.warning(f"_send_result_notification failed for {candidate_id}: {exc}")
 
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# CV processing pipeline
+# ─────────────────────────────────────────────────────────────────────────────
+
+@shared_task(bind=True, max_retries=2, default_retry_delay=30)
+def process_cv_with_llm(self, user_id: str, file_url: str):
+    """
+    Download an uploaded CV and use Google Gemini to extract structured profile
+    data, then populate the candidate's profile tables.
+
+    Progress updates are pushed to the browser via Django Channels
+    (group: cv_processing_{user_id}).
+    """
+    from django.contrib.auth import get_user_model
+    User = get_user_model()
+
+    try:
+        candidate = User.objects.get(id=user_id)
+    except User.DoesNotExist:
+        logger.error(f"process_cv_with_llm: user {user_id} not found.")
+        return
+
+    try:
+        _cv_progress(user_id, 5,  'downloading', 'Starting CV analysis...')
+
+        import requests as http_req
+        resp = http_req.get(file_url, timeout=30)
+        resp.raise_for_status()
+        file_bytes = resp.content
+
+        if not file_bytes:
+            _cv_progress(user_id, 0, 'error', 'Downloaded file is empty.')
+            return
+
+        _cv_progress(user_id, 25, 'analyzing', 'AI is reading your CV...')
+
+        extracted = _extract_cv_with_gemini(file_bytes)
+
+        if not extracted:
+            _cv_progress(user_id, 0, 'error',
+                         'Could not extract data from your CV. '
+                         'Please ensure it is a readable PDF or DOCX file.')
+            return
+
+        _cv_progress(user_id, 65, 'populating', 'Updating your profile...')
+
+        try:
+            profile = candidate.candidate_profile
+        except Exception:
+            _cv_progress(user_id, 0, 'error',
+                         'Profile not found. Please create a profile first.')
+            return
+
+        _populate_profile_from_cv(profile, extracted)
+
+        _cv_progress(user_id, 88, 'finalizing', 'Generating match scores...')
+
+        try:
+            from apps.matching.tasks import generate_candidate_embedding
+            generate_candidate_embedding.delay(str(profile.id))
+        except Exception:
+            pass
+
+        _cv_progress(user_id, 100, 'complete',
+                     'Profile updated from your CV! Review and refine the imported information.')
+
+        logger.info(f"process_cv_with_llm: completed for user {user_id}")
+
+    except Exception as exc:
+        logger.error(
+            f"process_cv_with_llm failed for user {user_id}: {exc}", exc_info=True
+        )
+        _cv_progress(user_id, 0, 'error',
+                     'Processing failed. Please try uploading your CV again.')
+        self.retry(exc=exc)
+
+
+# ── WebSocket progress helper ─────────────────────────────────────────────────
+
+def _cv_progress(user_id: str, progress: int, step: str, message: str):
+    """Push a progress event to the user's CV processing WebSocket group."""
+    try:
+        from channels.layers import get_channel_layer
+        from asgiref.sync import async_to_sync
+
+        channel_layer = get_channel_layer()
+        async_to_sync(channel_layer.group_send)(
+            f'cv_processing_{user_id}',
+            {
+                'type':    'cv_progress',
+                'payload': {
+                    'step':     step,
+                    'progress': progress,
+                    'message':  message,
+                },
+            },
+        )
+    except Exception as exc:
+        logger.warning(f"_cv_progress: failed to push WS event: {exc}")
+
+
+# ── LLM extraction ────────────────────────────────────────────────────────────
+
+def _extract_cv_with_gemini(file_bytes: bytes) -> dict:
+    """
+    Send the CV bytes to Google Gemini for structured data extraction.
+    Uses langchain-google-genai (installed) for multimodal document understanding.
+    """
+    import base64
+    import json
+    import filetype as ft
+
+    try:
+        from langchain_google_genai import ChatGoogleGenerativeAI
+        from langchain_core.messages import HumanMessage
+        from django.conf import settings
+
+        kind      = ft.guess(file_bytes)
+        mime_type = kind.mime if kind else 'application/pdf'
+
+        model = ChatGoogleGenerativeAI(
+            model='gemini-2.0-flash',
+            google_api_key=settings.GOOGLE_API_KEY,
+            temperature=0.05,
+        )
+
+        b64_data = base64.b64encode(file_bytes).decode('utf-8')
+
+        schema_example = (
+            '{"profile":{"headline":null,"bio":null,"phone":null,"location":null,'
+            '"website":null,"github":null,"linkedin":null},'
+            '"skills":[{"skill_name":"Python","level":"advanced","years_experience":3}],'
+            '"experiences":[{"title":"Engineer","company":"ACME","location":"Lagos","'
+            'start_date":"2021-01-01","end_date":null,"current":true,"description":"..."}],'
+            '"education":[{"school":"MIT","degree":"B.Sc Computer Science",'
+            '"field_of_study":"CS","start_year":2017,"end_year":2021,"description":""}],'
+            '"certifications":[{"name":"AWS SAA","issuer":"Amazon","year":2022}],'
+            '"languages":[{"language":"English","proficiency":"native"}]}'
+        )
+
+        prompt = (
+            "You are an expert CV parser. Analyse the provided CV/resume document.\n\n"
+            "STRICT RULES:\n"
+            "- Extract ONLY what is explicitly stated. Never invent or infer missing data.\n"
+            "- Rephrase descriptions professionally, but add NO new facts.\n"
+            "- Dates: use YYYY-MM-DD. If only a year is given, use YYYY-01-01.\n"
+            "- Include only clearly named technical/professional skills.\n"
+            "- Null for any field that is not present in the CV.\n\n"
+            "Return ONLY a valid JSON object, NO markdown, matching this schema:\n"
+            + schema_example
+        )
+
+        message = HumanMessage(content=[
+            {'type': 'media', 'mime_type': mime_type, 'data': b64_data},
+            {'type': 'text',  'text': prompt},
+        ])
+
+        response = model.invoke([message])
+        raw_text = response.content.strip()
+
+        # Strip any markdown fences the model may add despite instructions
+        if raw_text.startswith('```'):
+            lines    = raw_text.split('\n')
+            raw_text = '\n'.join(lines[1:-1] if lines[-1].strip() == '```' else lines[1:])
+
+        return json.loads(raw_text)
+
+    except Exception as exc:
+        logger.error(f"_extract_cv_with_gemini failed: {exc}", exc_info=True)
+        return {}
+
+
+# ── DB population ─────────────────────────────────────────────────────────────
+
+def _populate_profile_from_cv(profile, data: dict):
+    """
+    Write extracted CV data to the database.
+
+    Conservative rules:
+    - Profile fields: only set if the field is currently blank.
+    - Sub-resources: get_or_create to avoid duplicates; never delete existing rows.
+    """
+    from django.db import transaction
+    from apps.candidates.models import (
+        CandidateSkill, Skill, WorkExperience,
+        Education, Certification, CandidateLanguage,
+    )
+
+    with transaction.atomic():
+
+        # ── Profile scalar fields ──────────────────────────────────────────────
+        profile_data   = data.get('profile') or {}
+        updated_fields = []
+        for field in ('headline', 'bio', 'phone', 'location', 'website', 'github', 'linkedin'):
+            new_val = profile_data.get(field)
+            if new_val and not getattr(profile, field, ''):
+                setattr(profile, field, new_val)
+                updated_fields.append(field)
+        if updated_fields:
+            profile.save(update_fields=updated_fields + ['updated_at'])
+
+        # ── Skills ────────────────────────────────────────────────────────────
+        for s in (data.get('skills') or []):
+            name = (s.get('skill_name') or '').strip()
+            if not name:
+                continue
+            skill_obj, _ = Skill.objects.get_or_create(
+                name__iexact=name,
+                defaults={'name': name.title()},
+            )
+            CandidateSkill.objects.get_or_create(
+                candidate=profile,
+                skill=skill_obj,
+                defaults={
+                    'level':            s.get('level', 'intermediate'),
+                    'years_experience': max(0, int(s.get('years_experience') or 0)),
+                },
+            )
+
+        # ── Work Experience ───────────────────────────────────────────────────
+        for e in (data.get('experiences') or []):
+            title   = (e.get('title')   or '').strip()
+            company = (e.get('company') or '').strip()
+            if not title or not company:
+                continue
+            WorkExperience.objects.get_or_create(
+                candidate=profile,
+                title=title,
+                company=company,
+                start_date=e.get('start_date') or '2000-01-01',
+                defaults={
+                    'location':    e.get('location')    or '',
+                    'end_date':    e.get('end_date'),
+                    'current':     bool(e.get('current', False)),
+                    'description': e.get('description') or '',
+                },
+            )
+
+        # ── Education ─────────────────────────────────────────────────────────
+        for ed in (data.get('education') or []):
+            school = (ed.get('school') or '').strip()
+            degree = (ed.get('degree') or '').strip()
+            if not school or not degree:
+                continue
+            Education.objects.get_or_create(
+                candidate=profile,
+                school=school,
+                degree=degree,
+                start_year=int(ed.get('start_year') or 2000),
+                defaults={
+                    'field_of_study': ed.get('field_of_study') or '',
+                    'end_year':       ed.get('end_year'),
+                    'description':    ed.get('description')    or '',
+                },
+            )
+
+        # ── Certifications ────────────────────────────────────────────────────
+        for c in (data.get('certifications') or []):
+            name = (c.get('name') or '').strip()
+            if not name:
+                continue
+            Certification.objects.get_or_create(
+                candidate=profile,
+                name=name,
+                defaults={
+                    'issuer': c.get('issuer') or '',
+                    'year':   c.get('year'),
+                },
+            )
+
+        # ── Languages ─────────────────────────────────────────────────────────
+        for lang in (data.get('languages') or []):
+            language = (lang.get('language') or '').strip()
+            if not language:
+                continue
+            CandidateLanguage.objects.get_or_create(
+                candidate=profile,
+                language=language,
+                defaults={'proficiency': lang.get('proficiency', 'intermediate')},
+            )
+
+    logger.info(
+        f"_populate_profile_from_cv: profile={profile.id} "
+        f"skills={len(data.get('skills') or [])} "
+        f"exp={len(data.get('experiences') or [])} "
+        f"edu={len(data.get('education') or [])}"
+    )

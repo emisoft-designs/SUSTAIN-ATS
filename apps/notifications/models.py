@@ -63,6 +63,11 @@ class Notification(models.Model):
         ONBOARDING_TASK_ASSIGNED = 'onboarding_task_assigned', 'Onboarding Task Assigned'
         ONBOARDING_TASK_COMPLETED = 'onboarding_task_completed', 'Task Completed'
 
+        # Jobs
+        NEW_JOB_POSTED        = 'new_job_posted',       'New Job Posted'
+        JOB_DEADLINE_SOON     = 'job_deadline_soon',    'Job Deadline Approaching'
+        JOB_UNPUBLISHED       = 'job_unpublished',      'Job Unpublished'
+
         # Analytics / Reports
         BOARD_REPORT_READY    = 'board_report_ready',   'Board Report Ready'
 

@@ -1,5 +1,5 @@
 """
-server/apps/jobs/views.py
+apps/jobs/views.py
 """
 import logging
 from rest_framework import viewsets, filters, status
@@ -13,6 +13,7 @@ from core.permissions import IsRecruiterOrAdmin
 from .models import JobPost
 from .serializers import JobPostSerializer, JobPostSummarySerializer, JobPostCreateSerializer
 from .filters import JobPostFilter
+from .services import JobService
 
 logger = logging.getLogger('apps.jobs')
 
@@ -51,49 +52,40 @@ class JobPostViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSet):
         user = self.request.user
 
         if not user.is_authenticated:
-            # Guests only see active, published jobs
             return qs.filter(is_active=True, is_published=True)
 
         if user.role in ('recruiter',):
-            # Recruiters see their own jobs
             return qs.filter(recruiter=user)
 
         if user.role in ('admin', 'super_admin', 'interviewer', 'board'):
             return qs
 
-        # Candidates see active published jobs
         return qs.filter(is_active=True, is_published=True)
 
     def perform_create(self, serializer):
-        instance = serializer.save(recruiter=self.request.user)
-        # Trigger embedding generation
-        from apps.matching.tasks import generate_job_embedding
-        generate_job_embedding.delay(str(instance.id))
-        logger.info(f"JobPost {instance.id} created by {self.request.user.id}")
+        JobService.create_job(
+            recruiter=self.request.user,
+            validated_data=serializer.validated_data,
+        )
 
     def perform_update(self, serializer):
-        instance = serializer.save()
-        # Re-embed and recompute all matches on update
-        from apps.matching.tasks import generate_job_embedding, compute_matches_for_job
-        generate_job_embedding.delay(str(instance.id))
-        compute_matches_for_job.delay(str(instance.id))
-        logger.info(f"JobPost {instance.id} updated — re-embedding triggered.")
+        JobService.update_job(
+            job=self.get_object(),
+            validated_data=serializer.validated_data,
+        )
 
     @action(detail=True, methods=['post'], permission_classes=[IsRecruiterOrAdmin])
     def publish(self, request, pk=None):
         """Publish a job post to make it visible to candidates."""
         job = self.get_object()
-        job.is_published = True
-        job.save(update_fields=['is_published'])
-        logger.info(f"JobPost {job.id} published by {request.user.id}")
+        JobService.publish(job, actor=request.user)
         return self.success_response(message=f"'{job.title}' is now published.")
 
     @action(detail=True, methods=['post'], permission_classes=[IsRecruiterOrAdmin])
     def unpublish(self, request, pk=None):
         """Unpublish a job post."""
         job = self.get_object()
-        job.is_published = False
-        job.save(update_fields=['is_published'])
+        JobService.unpublish(job, actor=request.user)
         return self.success_response(message=f"'{job.title}' has been unpublished.")
 
     @action(detail=True, methods=['get'], permission_classes=[IsRecruiterOrAdmin])
@@ -104,20 +96,7 @@ class JobPostViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSet):
         """
         job = self.get_object()
         try:
-            from apps.applications.models import Application
-            from apps.applications.serializers import ApplicationSerializer
-
-            applications = Application.objects.filter(job=job).select_related('candidate')
-            stage_counts = {}
-            for stage, _ in Application.Stage.choices:
-                stage_counts[stage] = applications.filter(stage=stage).count()
-
-            return Response({
-                'job_id': str(job.id),
-                'title': job.title,
-                'total_applications': applications.count(),
-                'by_stage': stage_counts,
-            })
+            return Response(JobService.get_pipeline_summary(job))
         except Exception as exc:
             logger.error(f"Pipeline view error for job {pk}: {exc}", exc_info=True)
             return self.error_response("Failed to load pipeline.")
@@ -127,13 +106,8 @@ class JobPostViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSet):
         """Top AI-matched candidates for this job (post reranking + LLM)."""
         job = self.get_object()
         try:
-            from apps.matching.models import JobMatchScore
             from apps.matching.serializers import JobMatchScoreSerializer
-
-            matches = JobMatchScore.objects.filter(
-                job=job, computed=True
-            ).order_by('-ranking_score').select_related('candidate')[:20]
-
+            matches = JobService.get_recommended_candidates(job)
             return Response(JobMatchScoreSerializer(matches, many=True).data)
         except Exception as exc:
             logger.error(f"Recommended candidates error for job {pk}: {exc}", exc_info=True)

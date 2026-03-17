@@ -34,16 +34,83 @@ def generate_daily_snapshot():
 
 # ─── Periodic snapshot tasks ─────────────────────────────────────────────────
 
+def _push_analytics_snapshot():
+    """
+    After any snapshot is written, broadcast the latest data to all connected
+    admin/board WebSocket clients via Django Channels channel_layer.
+    Non-fatal — a missing channel layer (e.g. in tests) is silently skipped.
+    """
+    try:
+        import asyncio
+        from channels.layers import get_channel_layer
+        from asgiref.sync import async_to_sync
+        from .consumers import GROUP_ADMINS, GROUP_BOARD
+        from .models import PlatformStatsSnapshot, SystemHealthSnapshot
+        from .serializers import PlatformStatsSerializer, SystemHealthSerializer
+
+        channel_layer = get_channel_layer()
+        if channel_layer is None:
+            return
+
+        platform = PlatformStatsSnapshot.objects.order_by("-snapshot_date").first()
+        health   = SystemHealthSnapshot.objects.order_by("-captured_at").first()
+        payload  = {
+            "platform": PlatformStatsSerializer(platform).data if platform else None,
+            "health":   SystemHealthSerializer(health).data   if health   else None,
+        }
+
+        send = async_to_sync(channel_layer.group_send)
+        for group in (GROUP_ADMINS, GROUP_BOARD):
+            send(group, {"type": "analytics.snapshot", "payload": payload})
+
+        logger.debug("Analytics snapshot pushed to WebSocket groups.")
+    except Exception as exc:
+        logger.warning(f"_push_analytics_snapshot failed (non-fatal): {exc}")
+
+
+def _push_live_counts():
+    """Push lightweight live counts after job/application changes."""
+    try:
+        from channels.layers import get_channel_layer
+        from asgiref.sync import async_to_sync
+        from .consumers import GROUP_ADMINS, GROUP_BOARD
+        from apps.jobs.models import JobPost
+        from apps.applications.models import Application
+        from django.contrib.auth import get_user_model
+
+        channel_layer = get_channel_layer()
+        if channel_layer is None:
+            return
+
+        User = get_user_model()
+        payload = {
+            "active_jobs": JobPost.objects.filter(is_active=True, is_published=True).count(),
+            "open_apps":   Application.objects.exclude(
+                stage__in=["hired", "rejected", "withdrawn"]
+            ).count(),
+            "total_users": User.objects.filter(is_active=True).count(),
+            "candidates":  User.objects.filter(role="candidate", is_active=True).count(),
+            "recruiters":  User.objects.filter(role="recruiter", is_active=True).count(),
+        }
+
+        send = async_to_sync(channel_layer.group_send)
+        for group in (GROUP_ADMINS, GROUP_BOARD):
+            send(group, {"type": "analytics.live_counts", "payload": payload})
+    except Exception as exc:
+        logger.warning(f"_push_live_counts failed (non-fatal): {exc}")
+
+
 @shared_task(bind=True, max_retries=3, default_retry_delay=60)
 def snapshot_platform_stats(self):
     """
     Run every hour via Celery beat.
-    Writes a PlatformStatsSnapshot for today.
+    Writes a PlatformStatsSnapshot for today, then pushes to live dashboards.
     """
     try:
         from .services import SnapshotService
         SnapshotService.write_platform_stats()
         logger.info("Platform stats snapshot written.")
+        _push_analytics_snapshot()
     except Exception as exc:
         logger.error(f"snapshot_platform_stats failed: {exc}", exc_info=True)
         raise self.retry(exc=exc)
@@ -53,12 +120,13 @@ def snapshot_platform_stats(self):
 def snapshot_system_health(self):
     """
     Run every 5 minutes via Celery beat.
-    Probes all services and writes a SystemHealthSnapshot.
+    Probes all services, writes a SystemHealthSnapshot, then pushes to live dashboards.
     """
     try:
         from .services import SystemHealthService
         SystemHealthService.write_snapshot()
         logger.info("System health snapshot written.")
+        _push_analytics_snapshot()
     except Exception as exc:
         logger.error(f"snapshot_system_health failed: {exc}", exc_info=True)
         raise self.retry(exc=exc)
