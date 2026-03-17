@@ -26,6 +26,8 @@ class JobMatchScore(models.Model):
     # Step 3: Aggregated ranking score (weighted combination)
     ranking_score    = models.FloatField(default=0)
 
+    llm_score        = models.FloatField(default=0)
+
     # Step 4: LLM-generated justification & recommendation
     confidence        = models.FloatField(default=0)
     justification     = models.TextField(blank=True)
