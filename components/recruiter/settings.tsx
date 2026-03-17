@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import {
   Bell, Shield, Moon, Trash2, AlertTriangle, CheckCircle,
-  Loader2, Volume2, VolumeX,
+  Loader2, Volume2, VolumeX, Palette, Globe,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import {
   useNotificationPreferences, useUpdateNotificationPreferences,
+  useMyPreferences, useUpdateMyPreferences,
 } from '@/hooks'
 import type { NotificationPreferences } from '@/services/notifications.service'
 
@@ -60,8 +61,10 @@ function SettingsSkeleton() {
 }
 
 export default function RecruiterSettingsPage() {
-  const { data: prefs, isLoading } = useNotificationPreferences()
-  const updatePrefsMutation = useUpdateNotificationPreferences()
+  const { data: prefs, isLoading: notifsLoading } = useNotificationPreferences()
+  const { data: userPrefs, isLoading: prefsLoading } = useMyPreferences()
+  const updatePrefsMutation       = useUpdateNotificationPreferences()
+  const updateUserPrefsMutation   = useUpdateMyPreferences()
 
   // Channel toggles
   const [emailEnabled, setEmailEnabled] = useState(true)
@@ -75,7 +78,15 @@ export default function RecruiterSettingsPage() {
   const [quietStart, setQuietStart] = useState('')
   const [quietEnd,   setQuietEnd]   = useState('')
 
-  // Sync from backend on load
+  // Appearance
+  const [theme,          setTheme]          = useState<'light' | 'dark' | 'system'>('system')
+  const [language,       setLanguage]       = useState('en')
+  const [timezone,       setTimezone]       = useState('UTC')
+  const [emailFrequency, setEmailFrequency] = useState<'immediately' | 'daily' | 'weekly' | 'never'>('immediately')
+
+  const isLoading = notifsLoading || prefsLoading
+
+  // Sync notification prefs
   useEffect(() => {
     if (prefs) {
       const p = prefs as NotificationPreferences
@@ -87,6 +98,26 @@ export default function RecruiterSettingsPage() {
       setQuietEnd(p.quiet_hours_end ?? '')
     }
   }, [prefs])
+
+  // Sync user preferences
+  useEffect(() => {
+    if (userPrefs) {
+      setTheme(userPrefs.theme ?? 'system')
+      setLanguage(userPrefs.language ?? 'en')
+      setTimezone(userPrefs.timezone ?? 'UTC')
+      setEmailFrequency(userPrefs.email_frequency ?? 'immediately')
+    }
+  }, [userPrefs])
+
+  function saveAppearance() {
+    updateUserPrefsMutation.mutate(
+      { theme, language, timezone, email_frequency: emailFrequency },
+      {
+        onSuccess: () => toast.success('Appearance preferences saved'),
+        onError:   () => toast.error('Failed to save preferences'),
+      }
+    )
+  }
 
   function toggleMuted(typeId: string, enabled: boolean) {
     setMutedTypes(prev => enabled ? prev.filter(t => t !== typeId) : [...prev, typeId])
@@ -123,6 +154,7 @@ export default function RecruiterSettingsPage() {
   }
 
   const saving = updatePrefsMutation.isPending
+  const savingPrefs = updateUserPrefsMutation.isPending
 
   return (
     <main className="flex flex-col gap-6 p-4 md:p-6 max-w-3xl mx-auto w-full">
@@ -255,6 +287,79 @@ export default function RecruiterSettingsPage() {
                 <Button size="sm" className="gradient-brand text-white gap-1.5" onClick={saveQuietHours} disabled={saving}>
                   {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle className="w-3.5 h-3.5" />}
                   Save Quiet Hours
+                </Button>
+              </CardContent>
+            </Card>
+          </motion.div>
+
+          {/* ── Appearance & Language ─────────────────────────────────────── */}
+          <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }}>
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <Palette className="w-4 h-4 text-primary" />Appearance &amp; Language
+                </CardTitle>
+                <CardDescription>Personalise your platform experience</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs text-muted-foreground">Theme</Label>
+                    <Select value={theme} onValueChange={v => setTheme(v as typeof theme)}>
+                      <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="light">Light</SelectItem>
+                        <SelectItem value="dark">Dark</SelectItem>
+                        <SelectItem value="system">System default</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs text-muted-foreground">Language</Label>
+                    <Select value={language} onValueChange={setLanguage}>
+                      <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="en">English</SelectItem>
+                        <SelectItem value="fr">French</SelectItem>
+                        <SelectItem value="de">German</SelectItem>
+                        <SelectItem value="es">Spanish</SelectItem>
+                        <SelectItem value="pt">Portuguese</SelectItem>
+                        <SelectItem value="ar">Arabic</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs text-muted-foreground">Timezone</Label>
+                    <Select value={timezone} onValueChange={setTimezone}>
+                      <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="UTC">UTC</SelectItem>
+                        <SelectItem value="Africa/Lagos">Africa/Lagos (WAT)</SelectItem>
+                        <SelectItem value="Africa/Nairobi">Africa/Nairobi (EAT)</SelectItem>
+                        <SelectItem value="Europe/London">Europe/London (GMT)</SelectItem>
+                        <SelectItem value="Europe/Berlin">Europe/Berlin (CET)</SelectItem>
+                        <SelectItem value="America/New_York">America/New_York (ET)</SelectItem>
+                        <SelectItem value="America/Los_Angeles">America/Los_Angeles (PT)</SelectItem>
+                        <SelectItem value="Asia/Dubai">Asia/Dubai (GST)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs text-muted-foreground">Email Digest Frequency</Label>
+                    <Select value={emailFrequency} onValueChange={v => setEmailFrequency(v as typeof emailFrequency)}>
+                      <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="immediately">Immediately</SelectItem>
+                        <SelectItem value="daily">Daily digest</SelectItem>
+                        <SelectItem value="weekly">Weekly digest</SelectItem>
+                        <SelectItem value="never">Never</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+                <Button size="sm" className="gradient-brand text-white gap-1.5" onClick={saveAppearance} disabled={savingPrefs}>
+                  {savingPrefs ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle className="w-3.5 h-3.5" />}
+                  Save Preferences
                 </Button>
               </CardContent>
             </Card>

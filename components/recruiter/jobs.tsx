@@ -22,6 +22,7 @@ import {
 } from '@/hooks'
 import { toast } from 'sonner'
 import type { JobPost } from '@/types/jobs.types'
+import { jobPostToJob } from '@/types/jobs'
 
 const STATUS_BADGE: Record<string, string> = {
   active:  'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300',
@@ -257,14 +258,14 @@ export default function RecruiterJobsPage() {
       <CreateJobSheet
         open={!!editingJob}
         onOpenChange={v => !v && setEditingJob(null)}
-        initialData={editingJob as any}
+        initialData={editingJob}
         isEditing={!!editingJob}
         onSuccess={() => setEditingJob(null)}
       />
 
-      {/* View Job Dialog */}
+      {/* View Job Dialog — converts raw JobPost to the UI Job shape */}
       <ViewJobDialog
-        job={viewingJob as any}
+        job={viewingJob ? jobPostToJob(viewingJob) : null}
         isOpen={!!viewingJob}
         onClose={() => setViewingJob(null)}
         onQuickApply={() => {}}

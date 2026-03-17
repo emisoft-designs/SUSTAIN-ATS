@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import {
   ClipboardList, Search, ChevronRight, CheckCircle2,
@@ -292,30 +292,30 @@ function ApplicationRow({ app, onClick }: { app: Application; onClick: () => voi
 // ── Main Page ─────────────────────────────────────────────────────────────────
 export default function RecruiterApplicationsPage() {
   const [stageFilter, setStageFilter] = useState<string>('all')
-  const [search, setSearch] = useState('')
+  const [inputValue, setInputValue]   = useState('')
+  const [search, setSearch]           = useState('')
   const [selectedApp, setSelectedApp] = useState<Application | null>(null)
 
-  const { data, isLoading, isFetching } = useApplications(
-    stageFilter !== 'all' ? { stage: stageFilter as ApplicationStage } : {},
-  )
-  const apps: Application[] = data?.results ?? []
+  // Debounce search input → server-side filter (covers all pages, not just page 1)
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(inputValue), 350)
+    return () => clearTimeout(timer)
+  }, [inputValue])
 
-  const filtered = useMemo(() =>
-    search
-      ? apps.filter(a =>
-          (a.candidate_name ?? '').toLowerCase().includes(search.toLowerCase()) ||
-          (a.job_title ?? '').toLowerCase().includes(search.toLowerCase()),
-        )
-      : apps,
-    [apps, search],
-  )
+  const apiFilters = useMemo(() => ({
+    ...(stageFilter !== 'all' ? { stage: stageFilter as ApplicationStage } : {}),
+    ...(search ? { search } : {}),
+  }), [stageFilter, search])
+
+  const { data, isLoading, isFetching } = useApplications(apiFilters)
+  const apps: Application[] = data?.results ?? []
 
   const stageCounts = useMemo(() =>
     STAGES.reduce((acc, s) => ({ ...acc, [s]: apps.filter(a => a.stage === s).length }), {} as Record<string, number>),
     [apps],
   )
 
-  // Build pipeline data for chart using all applications
+  // Build pipeline data for chart using all applications (no search filter)
   const { data: allData } = useApplications()
   const allApps: Application[] = allData?.results ?? []
   const pipelineData = STAGES.reduce((acc, s) => ({ ...acc, [s]: allApps.filter(a => a.stage === s).length }), {} as Record<string, number>)
@@ -381,14 +381,14 @@ export default function RecruiterApplicationsPage() {
               <CardTitle className="text-base">
                 {stageFilter === 'all' ? 'All Applications' : `${stageFilter.replace('_', ' ')} Stage`}
               </CardTitle>
-              <CardDescription>{filtered.length} record{filtered.length !== 1 ? 's' : ''}</CardDescription>
+              <CardDescription>{data?.count ?? apps.length} record{(data?.count ?? apps.length) !== 1 ? 's' : ''}</CardDescription>
             </div>
             <div className="relative w-full sm:w-64">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
               <Input
                 placeholder="Search candidate or job..."
-                value={search}
-                onChange={e => setSearch(e.target.value)}
+                value={inputValue}
+                onChange={e => setInputValue(e.target.value)}
                 className="pl-9 h-9"
               />
             </div>
@@ -399,7 +399,7 @@ export default function RecruiterApplicationsPage() {
             <div className="p-6 space-y-3">
               {[1, 2, 3, 4].map(i => <Skeleton key={i} className="h-12 w-full rounded-lg" />)}
             </div>
-          ) : filtered.length === 0 ? (
+          ) : apps.length === 0 ? (
             <div className="py-12 text-center text-sm text-muted-foreground">
               <ClipboardList className="w-10 h-10 mx-auto mb-3 text-muted-foreground/30" />
               No applications match your filters.
@@ -418,7 +418,7 @@ export default function RecruiterApplicationsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.map(app => (
+                  {apps.map(app => (
                     <ApplicationRow key={app.id} app={app} onClick={() => setSelectedApp(app)} />
                   ))}
                 </tbody>
