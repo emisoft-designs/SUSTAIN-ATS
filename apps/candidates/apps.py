@@ -1,4 +1,8 @@
+import logging
+
 from django.apps import AppConfig
+
+logger = logging.getLogger('apps.candidates')
 
 
 class CandidatesConfig(AppConfig):
@@ -6,7 +10,4 @@ class CandidatesConfig(AppConfig):
 
     def ready(self):
         """Import signals when app is ready."""
-        try:
-            import apps.candidates.signals  # noqa
-        except ImportError:
-            pass
+        import apps.candidates.signals  # noqa — let errors surface; don't silently swallow

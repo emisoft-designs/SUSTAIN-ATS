@@ -248,7 +248,7 @@ class PasswordResetView(APIView):
     Step 1 of the password reset flow:
       1. User submits their email here.
       2. Supabase emails a magic link that redirects to the frontend
-         (PASSWORD_RESET_REDIRECT_URL, e.g. http://localhost:3000/auth/reset-password).
+         (PASSWORD_RESET_REDIRECT_URL, e.g. http://localhost:3000/reset-password).
       3. The frontend extracts the token from the URL and calls
          POST /api/v1/auth/password-reset/confirm/ with the token + new password.
 

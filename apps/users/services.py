@@ -274,7 +274,7 @@ class AuthService:
         Send a Supabase password reset email.
 
         Supabase emails the user a magic link that redirects to
-        PASSWORD_RESET_REDIRECT_URL (your frontend's /auth/reset-password page)
+        PASSWORD_RESET_REDIRECT_URL (your frontend's /reset-password page)
         with either:
           - Implicit flow:  #access_token=...&refresh_token=...&type=recovery
           - PKCE flow:      ?token_hash=...&type=recovery

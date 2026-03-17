@@ -628,11 +628,11 @@ class Command(BaseCommand):
             profile, _ = RecruiterProfile.objects.get_or_create(
                 user=user,
                 defaults={
-                    "company":  company,
-                    "title":    RECRUITER_TITLES[i % len(RECRUITER_TITLES)],
-                    "phone":    fake.phone_number()[:30],
-                    "linkedin": f"https://linkedin.com/in/{user.first_name.lower()}-{user.last_name.lower()}",
-                    "is_admin": i == 0,
+                    "company":          company,
+                    "job_title":        RECRUITER_TITLES[i % len(RECRUITER_TITLES)],
+                    "phone":            fake.phone_number()[:30],
+                    "linkedin":         f"https://linkedin.com/in/{user.first_name.lower()}-{user.last_name.lower()}",
+                    "is_hiring_admin":  i == 0,
                 },
             )
             recruiters.append((user, profile, company))

@@ -6,7 +6,10 @@ import logging
 from django.db.models.signals import post_save, post_delete
 from django.dispatch import receiver
 
-from .models import CandidateProfile, Education, WorkExperience
+from .models import (
+    CandidateProfile, Education, WorkExperience,
+    CandidateSkill, Certification, CandidateLanguage, Project,
+)
 
 logger = logging.getLogger('apps.candidates')
 
@@ -159,3 +162,57 @@ def on_experience_deleted(sender, instance, **kwargs):
         f"[Signal] WorkExperience deleted for user {user.id} "
         f"— employment_status: {prev} → PENDING"
     )
+
+
+# ─── Sub-profile signals (skills, certifications, languages, projects) ────────
+# Any change to these models must re-queue the candidate embedding so that
+# the AI matching pipeline stays current.
+
+def _queue_embedding(profile):
+    """Helper: schedule a re-embedding for the owning CandidateProfile."""
+    try:
+        from apps.matching.tasks import generate_candidate_embedding
+        generate_candidate_embedding.delay(str(profile.id))
+        logger.debug(f"[Signal] Re-embedding queued for CandidateProfile {profile.id}")
+    except Exception as exc:
+        logger.error(f"[Signal] Failed to queue embedding for profile {profile.id}: {exc}")
+
+
+@receiver(post_save, sender=CandidateSkill)
+def on_skill_changed(sender, instance, **kwargs):
+    _queue_embedding(instance.candidate)
+
+
+@receiver(post_delete, sender=CandidateSkill)
+def on_skill_deleted(sender, instance, **kwargs):
+    _queue_embedding(instance.candidate)
+
+
+@receiver(post_save, sender=Certification)
+def on_certification_changed(sender, instance, **kwargs):
+    _queue_embedding(instance.candidate)
+
+
+@receiver(post_delete, sender=Certification)
+def on_certification_deleted(sender, instance, **kwargs):
+    _queue_embedding(instance.candidate)
+
+
+@receiver(post_save, sender=CandidateLanguage)
+def on_language_changed(sender, instance, **kwargs):
+    _queue_embedding(instance.candidate)
+
+
+@receiver(post_delete, sender=CandidateLanguage)
+def on_language_deleted(sender, instance, **kwargs):
+    _queue_embedding(instance.candidate)
+
+
+@receiver(post_save, sender=Project)
+def on_project_changed(sender, instance, **kwargs):
+    _queue_embedding(instance.candidate)
+
+
+@receiver(post_delete, sender=Project)
+def on_project_deleted(sender, instance, **kwargs):
+    _queue_embedding(instance.candidate)

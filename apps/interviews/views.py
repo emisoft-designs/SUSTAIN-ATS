@@ -20,6 +20,7 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.views import APIView
 
 from core.mixins import ActionResponseMixin, LoggingMixin
 from core.permissions import IsInterviewer, IsInternalStaff, IsCandidate, IsRecruiterOrAdmin, IsAdminUser
@@ -290,3 +291,71 @@ class InterviewerProfileViewSet(LoggingMixin, ActionResponseMixin, viewsets.Mode
             data=InterviewerProfileSerializer(profile).data,
             message='Profile updated.',
         )
+
+
+# =============================================================================
+# AI Interview Assistant Chat
+# =============================================================================
+
+class AIChatView(APIView):
+    """
+    POST /api/v1/interviews/ai-chat/
+
+    Streams a single-turn AI response for the interviewer assistant.
+
+    Request body:
+        { "message": "Generate 5 behavioral questions for a senior engineer role" }
+
+    Response:
+        {
+            "content": "Here are 5 behavioral questions...",
+            "questions": [
+                { "text": "...", "category": "Behavioral", "difficulty": "medium" }
+            ]
+        }
+    """
+    permission_classes = [IsInternalStaff]
+
+    def post(self, request):
+        message = (request.data.get('message') or '').strip()
+        if not message:
+            return Response({'detail': 'message is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            from langchain.chat_models import init_chat_models
+            from langchain_core.messages import SystemMessage, HumanMessage
+            from langchain_core.output_parsers import JsonOutputParser
+            from django.conf import settings
+
+            model_id = getattr(settings, 'LLM_MODEL', 'google_genai:gemini-2.5-flash')
+            llm = init_chat_models(model_id, temperature=0.4)
+
+            system_prompt = """You are an expert AI Interview Assistant for SUSTAIN, an EU-funded STEM talent placement programme.
+You help interviewers generate tailored interview questions, assess candidate suitability, and provide interview guidance.
+
+When generating questions:
+- Return a JSON object with "content" (markdown text) and "questions" (array).
+- Each question has: "text" (string), "category" (one of: Technical, Behavioral, Situational, Culture Fit, Problem Solving), "difficulty" (easy, medium, or hard).
+- Aim for 5 questions per request unless specified otherwise.
+- Questions should be relevant to STEM roles and the SUSTAIN programme context (Nigeria → Germany/Ireland migration pathway).
+
+Always respond with ONLY valid JSON:
+{"content": "markdown explanation here", "questions": [{"text": "...", "category": "...", "difficulty": "..."}]}"""
+
+            chain = llm | JsonOutputParser()
+            result = chain.invoke([
+                SystemMessage(content=system_prompt),
+                HumanMessage(content=message),
+            ])
+
+            return Response({
+                'content': result.get('content', ''),
+                'questions': result.get('questions', []),
+            })
+
+        except Exception as exc:
+            logger.error(f"AIChatView failed: {exc}", exc_info=True)
+            return Response(
+                {'detail': 'AI assistant is temporarily unavailable. Please try again.'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )

@@ -210,20 +210,25 @@ def on_onboarding_task_assigned(sender, instance, created, **kwargs):
 # ── Matching signals ──────────────────────────────────────────────────────────
 
 @receiver(post_save, sender='matching.JobMatchScore')
-def on_match_computed(sender, instance, **kwargs):
+def on_match_computed(sender, instance, created, **kwargs):
+    # Only notify on first creation of a strong/good match — avoid spam on every re-compute
+    if not created:
+        return
     if not instance.computed:
         return
-    if instance.recommendation in ('strong_match', 'match'):
-        _queue(
-            user_id=instance.candidate_id,
-            notification_type='new_job_match',
-            title='New Job Match',
-            message=f'You have a {instance.recommendation.replace("_", " ")} for "{instance.job.title}".',
-            data={
-                'match_id':       str(instance.id),
-                'job_id':         str(instance.job_id),
-                'job_title':      instance.job.title,
-                'ranking_score':  instance.ranking_score,
-                'recommendation': instance.recommendation,
-            },
-        )
+    # Only notify when LLM has reviewed and confirmed a positive recommendation
+    if instance.recommendation not in ('strong_match', 'match'):
+        return
+    _queue(
+        user_id=instance.candidate_id,
+        notification_type='new_job_match',
+        title='New Job Match',
+        message=f'You have a {instance.recommendation.replace("_", " ")} for "{instance.job.title}".',
+        data={
+            'match_id':       str(instance.id),
+            'job_id':         str(instance.job_id),
+            'job_title':      instance.job.title,
+            'ranking_score':  instance.ranking_score,
+            'recommendation': instance.recommendation,
+        },
+    )

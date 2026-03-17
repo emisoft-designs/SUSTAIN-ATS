@@ -1,5 +1,16 @@
 """
 apps/applications/views.py
+
+Security model
+──────────────
+Candidates    — create their own applications; list/retrieve their own.
+Recruiters    — list/retrieve/act only on applications to THEIR OWN jobs.
+               Enforced at two levels:
+               1. get_queryset()  — DB-level filter on job__recruiter.
+               2. _assert_owns_application() — explicit guard on every
+                  write action so object-level checks are never skipped.
+Internal staff (interviewer, board) — read-only on all applications.
+Admins / super_admins              — unrestricted.
 """
 import logging
 from rest_framework import viewsets, status
@@ -8,7 +19,7 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 
 from core.mixins import ActionResponseMixin, LoggingMixin
-from core.permissions import IsCandidate, IsRecruiterOrAdmin, IsInternalStaff
+from core.permissions import IsCandidate, IsRecruiterOrAdmin, IsInternalStaff, IsApplicationJobOwner
 from core.exceptions import InvalidStageTransitionError
 from .models import Application, RecruiterApproval
 from .serializers import (
@@ -25,10 +36,12 @@ class ApplicationViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSe
     Application pipeline endpoint.
 
     Candidates:  create + list their own applications.
-    Internal:    list all, advance stages, record decisions, inspect verification.
+    Recruiters:  list/read/act on applications scoped to their own jobs.
+    Internal:    list all (read), advance stages.
+    Admins:      unrestricted.
     """
     queryset = Application.objects.select_related(
-        'candidate', 'job', 'approved_by',
+        'candidate', 'job', 'job__recruiter', 'approved_by',
     ).prefetch_related('stage_logs')
     serializer_class   = ApplicationSerializer
     permission_classes = [IsAuthenticated]
@@ -38,16 +51,88 @@ class ApplicationViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSe
             return ApplicationCreateSerializer
         return ApplicationSerializer
 
+    # ─────────────────────────────────────────────────────────────────────────
+    # Queryset scoping — enforces data isolation at the DB level
+    # ─────────────────────────────────────────────────────────────────────────
+
     def get_queryset(self):
         user = self.request.user
         qs   = super().get_queryset()
-        if user.is_internal:
-            if job_id := self.request.query_params.get('job_id'):
-                qs = qs.filter(job_id=job_id)
-            if stage := self.request.query_params.get('stage'):
-                qs = qs.filter(stage=stage)
-            return qs
+
+        # ── Admins: full visibility ───────────────────────────────────────────
+        if user.role in ('admin', 'super_admin'):
+            return self._apply_admin_filters(qs)
+
+        # ── Recruiters: only applications to their own jobs ───────────────────
+        if user.role == 'recruiter':
+            qs = qs.filter(job__recruiter=user)
+            return self._apply_common_filters(qs)
+
+        # ── Other internal staff (interviewer, board): read-only view of all ──
+        if getattr(user, 'is_internal', False):
+            return self._apply_common_filters(qs)
+
+        # ── Candidates: their own applications only ───────────────────────────
         return qs.filter(candidate=user)
+
+    def _apply_admin_filters(self, qs):
+        """Optional query-param filters available to admins."""
+        params = self.request.query_params
+        if job_id := params.get('job_id'):
+            qs = qs.filter(job_id=job_id)
+        if recruiter_id := params.get('recruiter_id'):
+            qs = qs.filter(job__recruiter_id=recruiter_id)
+        if stage := params.get('stage'):
+            qs = qs.filter(stage=stage)
+        if search := params.get('search'):
+            from django.db.models import Q
+            qs = qs.filter(
+                Q(candidate__first_name__icontains=search) |
+                Q(candidate__last_name__icontains=search) |
+                Q(candidate__email__icontains=search) |
+                Q(job__title__icontains=search)
+            )
+        return qs
+
+    def _apply_common_filters(self, qs):
+        """Subset of filters available to recruiters and internal staff."""
+        params = self.request.query_params
+        if job_id := params.get('job_id'):
+            qs = qs.filter(job_id=job_id)
+        if stage := params.get('stage'):
+            qs = qs.filter(stage=stage)
+        if search := params.get('search'):
+            from django.db.models import Q
+            qs = qs.filter(
+                Q(candidate__first_name__icontains=search) |
+                Q(candidate__last_name__icontains=search) |
+                Q(candidate__email__icontains=search) |
+                Q(job__title__icontains=search)
+            )
+        return qs
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # Ownership guard — secondary check for write actions
+    # ─────────────────────────────────────────────────────────────────────────
+
+    def _assert_owns_application(self, application) -> None:
+        """
+        Raise PermissionDenied if the requesting recruiter does not own
+        the job this application belongs to.
+        Admins and super_admins bypass this check.
+        """
+        user = self.request.user
+        if user.role in ('admin', 'super_admin'):
+            return
+        if user.role == 'recruiter' and application.job.recruiter_id != user.id:
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied(
+                "You can only manage applications submitted to your own job postings."
+            )
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # Standard CRUD — candidates create their own; writes guarded above
+    # ─────────────────────────────────────────────────────────────────────────
 
     def perform_create(self, serializer):
         try:
@@ -76,14 +161,14 @@ class ApplicationViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSe
         ──────────────
         200  Stage advanced immediately.
         202  Background check queued; stage will advance asynchronously.
-             Poll GET /applications/{id}/ or listen on the WebSocket for the
-             stage_advanced notification.
-        422  Candidate's profile is missing required data (education / experience).
-             The candidate has been notified.
+        422  Candidate profile missing required data.
         400  Invalid stage transition.
+        403  Recruiter attempting to act on another recruiter's application.
         """
         application = self.get_object()
-        serializer  = StageAdvanceSerializer(
+        self._assert_owns_application(application)
+
+        serializer = StageAdvanceSerializer(
             data=request.data,
             context={'application': application},
         )
@@ -100,7 +185,6 @@ class ApplicationViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSe
                 notes=notes,
             )
 
-            # If the stage didn't change, the gate queued an async check.
             if updated.stage != next_stage:
                 return Response(
                     {
@@ -122,20 +206,14 @@ class ApplicationViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSe
         except InvalidStageTransitionError as exc:
             err = str(exc)
             if 'must first complete' in err or 'profile' in err.lower():
-                # Candidate missing data — surface as 422 with a distinct status
                 return Response(
-                    {
-                        'status':  'profile_incomplete',
-                        'message': err,
-                    },
+                    {'status': 'profile_incomplete', 'message': err},
                     status=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 )
             return self.error_response(err)
 
         except Exception as exc:
-            logger.error(
-                f"Stage advance failed for application {pk}: {exc}", exc_info=True
-            )
+            logger.error(f"Stage advance failed for application {pk}: {exc}", exc_info=True)
             return self.error_response('Failed to advance stage.')
 
     # ── Verification status ───────────────────────────────────────────────────
@@ -152,9 +230,10 @@ class ApplicationViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSe
         this application's is_cleared flag.
         """
         application = self.get_object()
-        candidate   = application.candidate
+        self._assert_owns_application(application)
 
-        v_data = None
+        candidate = application.candidate
+        v_data    = None
         try:
             from apps.candidates.models import CandidateVerification
             from apps.candidates.serializers import CandidateVerificationSerializer
@@ -169,7 +248,7 @@ class ApplicationViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSe
             'verification':   v_data,
         })
 
-    # ── Trigger manual re-check from application context ──────────────────────
+    # ── Manual re-check ───────────────────────────────────────────────────────
 
     @action(
         detail=True, methods=['post'],
@@ -179,13 +258,13 @@ class ApplicationViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSe
     def recheck_verification(self, request, pk=None):
         """
         POST /api/v1/applications/{id}/recheck-verification/
-        Manually queue a background re-check for the candidate, scoped to
-        this application (stage auto-advances on success).
+        Manually queue a background re-check for the candidate.
         Pass {"force": true} to re-run even already-verified sub-checks.
         """
         application = self.get_object()
-        force       = bool(request.data.get('force', False))
+        self._assert_owns_application(application)
 
+        force = bool(request.data.get('force', False))
         from apps.candidates.tasks import run_background_check
         run_background_check.delay(
             candidate_id=str(application.candidate_id),
@@ -206,9 +285,14 @@ class ApplicationViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSe
         url_path='decide',
     )
     def recruiter_decision(self, request, pk=None):
-        """Recruiter approves or rejects a candidate; triggers onboarding on hire."""
+        """
+        Recruiter approves or rejects a candidate.
+        Recruiters may only decide on applications to their own jobs.
+        """
         application = self.get_object()
-        serializer  = RecruiterDecisionSerializer(data=request.data)
+        self._assert_owns_application(application)
+
+        serializer = RecruiterDecisionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
         try:
@@ -230,9 +314,7 @@ class ApplicationViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSe
                 message='Decision recorded.',
             )
         except Exception as exc:
-            logger.error(
-                f"Recruiter decision failed for application {pk}: {exc}", exc_info=True
-            )
+            logger.error(f"Recruiter decision failed for application {pk}: {exc}", exc_info=True)
             return self.error_response('Failed to record decision.')
 
     # ── Candidate withdraw ────────────────────────────────────────────────────

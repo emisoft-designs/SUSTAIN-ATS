@@ -6,7 +6,8 @@ from rest_framework.routers import DefaultRouter
 from .views import (
     InterviewProcessViewSet, LiveInterviewViewSet,
     WrittenAssessmentViewSet, InterviewerProfileViewSet,
-    InterviewerCompanyViewSet,          # [ADDED]
+    InterviewerCompanyViewSet,
+    AIChatView,
 )
 
 app_name = 'interviews'
@@ -19,4 +20,5 @@ router.register(r'interviewer-companies',  InterviewerCompanyViewSet, basename='
 
 urlpatterns = [
     path('', include(router.urls)),
+    path('ai-chat/', AIChatView.as_view(), name='ai-chat'),
 ]
