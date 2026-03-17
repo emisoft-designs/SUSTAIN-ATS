@@ -15,6 +15,7 @@ import { JobMatchScore } from "@/types/matching.types"
 // POST   /api/v1/jobs/{id}/unpublish/         unpublish (recruiter/admin)
 // GET    /api/v1/jobs/{id}/pipeline/          pipeline summary (recruiter/admin)
 // GET    /api/v1/jobs/{id}/recommended_candidates/ top AI matches (recruiter/admin)
+// POST   /api/v1/jobs/{id}/generate_summary/     generate AI summary (recruiter/admin)
 
 export type JobCreatePayload = Pick<
     JobPost,
@@ -78,5 +79,10 @@ export const jobsService = {
     /** Top AI-matched (reranked + LLM-reviewed) candidates for this job. */
     async getRecommendedCandidates(id: string): Promise<JobMatchScore[]> {
         return apiClient.get(`/jobs/${id}/recommended_candidates/`)
+    },
+
+    /** Generate (or regenerate) an AI summary for this job. Returns the updated JobPost. */
+    async generateSummary(id: string): Promise<JobPost> {
+        return apiClient.post(`/jobs/${id}/generate_summary/`)
     },
 }

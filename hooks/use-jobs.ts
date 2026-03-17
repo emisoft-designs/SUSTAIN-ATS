@@ -173,6 +173,23 @@ export function usePublishJob() {
     })
 }
 
+/**
+ * Generate (or regenerate) the AI summary for a job post.
+ * On success the updated JobPost is seeded into the detail cache so the UI
+ * reflects the new summary without an extra round-trip.
+ */
+export function useGenerateJobSummary() {
+    const queryClient = useQueryClient()
+
+    return useMutation({
+        mutationFn: (id: string) => jobsService.generateSummary(id),
+        onSuccess: (updated) => {
+            queryClient.setQueryData(QUERY_KEYS.jobs.detail(updated.id), updated)
+            queryClient.invalidateQueries({ queryKey: QUERY_KEYS.jobs.all })
+        },
+    })
+}
+
 export function useUnpublishJob() {
     const queryClient = useQueryClient()
 

@@ -17,32 +17,55 @@ import {
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
+import { Label } from '@/components/ui/label'
 import { useCreateJob, useUpdateJob } from '@/hooks/use-jobs'
-import type { Job } from '@/types/jobs'
+import type { JobPost } from '@/types/jobs.types'
+import type { JobCreatePayload } from '@/services/jobs.service'
+
+// ─── Schema ────────────────────────────────────────────────────────────────────
 
 const jobSchema = z.object({
-  title: z.string().min(2, 'Job title must be at least 2 characters'),
-  department: z.string().min(1, 'Please select a department'),
-  company: z.string().optional(),
-  location: z.string().min(2, 'Location is required'),
-  type: z.string().min(1, 'Please select a job type'),
-  salary: z.string().optional(),
-  status: z.string().default('Draft'),
-  deadline: z.string().optional(),
-  description: z.string().min(20, 'Description must be at least 20 characters'),
-  requirements: z.string().min(10, 'Requirements must be at least 10 characters'),
-  benefits: z.string().optional(),
+  title:            z.string().min(2, 'Job title must be at least 2 characters'),
+  company_name:     z.string().min(1, 'Company name is required'),
+  department:       z.string().min(1, 'Please select a department'),
+  location:         z.string().min(2, 'Location is required'),
+  job_type:         z.enum(['full_time', 'part_time', 'contract', 'temporary', 'internship']),
+  experience_level: z.enum(['entry', 'mid', 'senior', 'lead', 'executive']),
+  remote:           z.boolean().default(false),
+  salary_min:       z.string().optional(),
+  salary_max:       z.string().optional(),
+  currency:         z.string().default('USD'),
+  deadline:         z.string().optional(),
+  description:      z.string().min(20, 'Description must be at least 20 characters'),
+  responsibilities: z.string().optional(),
+  requirements:     z.string().min(10, 'Requirements must be at least 10 characters'),
+  required_skills:  z.string().optional(),
+  benefits:         z.string().optional(),
 })
 
 type JobFormValues = z.infer<typeof jobSchema>
+
+// ─── Props ─────────────────────────────────────────────────────────────────────
 
 interface CreateJobSheetProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   onSuccess?: () => void
-  initialData?: Job | null
+  /** Raw JobPost from the API — used when editing an existing post. */
+  initialData?: JobPost | null
   isEditing?: boolean
 }
+
+// ─── Helpers ───────────────────────────────────────────────────────────────────
+
+const splitLines = (text: string): string[] =>
+  text.split('\n').map((s) => s.trim()).filter(Boolean)
+
+const arrayToText = (arr: string[] | undefined | null): string =>
+  Array.isArray(arr) ? arr.join('\n') : ''
+
+// ─── Component ─────────────────────────────────────────────────────────────────
 
 export function CreateJobSheet({
   open,
@@ -64,38 +87,46 @@ export function CreateJobSheet({
   } = useForm<JobFormValues>({
     resolver: zodResolver(jobSchema) as any,
     defaultValues: {
-      title: '',
-      department: '',
-      company: '',
-      location: '',
-      type: 'Full-time',
-      salary: '',
-      status: 'Draft',
-      deadline: '',
-      description: '',
-      requirements: '',
-      benefits: '',
+      title:            '',
+      company_name:     '',
+      department:       '',
+      location:         '',
+      job_type:         'full_time',
+      experience_level: 'mid',
+      remote:           false,
+      salary_min:       '',
+      salary_max:       '',
+      currency:         'USD',
+      deadline:         '',
+      description:      '',
+      responsibilities: '',
+      requirements:     '',
+      required_skills:  '',
+      benefits:         '',
     },
   })
 
+  // Populate form when editing
   useEffect(() => {
     if (initialData && isEditing) {
       reset({
-        title: initialData.title ?? '',
-        department: initialData.department ?? '',
-        company: initialData.company ?? '',
-        location: initialData.location ?? '',
-        type: initialData.type ?? 'Full-time',
-        salary: initialData.salary ?? '',
-        status: initialData.status ?? 'Draft',
-        deadline: initialData.deadline ?? '',
-        description: initialData.description ?? '',
-        requirements: Array.isArray(initialData.requirements)
-          ? initialData.requirements.join('\n')
-          : String(initialData.requirements ?? ''),
-        benefits: Array.isArray(initialData.benefits)
-          ? initialData.benefits.join('\n')
-          : String(initialData.benefits ?? ''),
+        title:            initialData.title ?? '',
+        company_name:     initialData.company_name ?? '',
+        department:       initialData.department ?? '',
+        location:         initialData.location ?? '',
+        job_type:         (initialData.job_type as JobFormValues['job_type']) ?? 'full_time',
+        experience_level: (initialData.experience_level as JobFormValues['experience_level']) ?? 'mid',
+        remote:           initialData.remote ?? false,
+        salary_min:       initialData.salary_min != null ? String(initialData.salary_min) : '',
+        salary_max:       initialData.salary_max != null ? String(initialData.salary_max) : '',
+        currency:         initialData.currency ?? 'USD',
+        // Strip time component so <input type="date"> renders correctly
+        deadline:         initialData.deadline ? initialData.deadline.split('T')[0] : '',
+        description:      initialData.description ?? '',
+        responsibilities: arrayToText(initialData.responsibilities),
+        requirements:     arrayToText(initialData.requirements),
+        required_skills:  arrayToText(initialData.required_skills),
+        benefits:         arrayToText(initialData.benefits),
       })
     } else if (!isEditing) {
       reset()
@@ -103,19 +134,34 @@ export function CreateJobSheet({
   }, [initialData, isEditing, reset])
 
   const onSubmit = (values: JobFormValues) => {
-    const formatted = {
-      ...values,
-      requirements: values.requirements.split('\n').filter((r) => r.trim()),
-      benefits: values.benefits?.split('\n').filter((b) => b.trim()) ?? [],
+    const payload: JobCreatePayload = {
+      title:            values.title,
+      company_name:     values.company_name,
+      department:       values.department,
+      location:         values.location,
+      job_type:         values.job_type,
+      experience_level: values.experience_level,
+      remote:           values.remote,
+      currency:         values.currency,
+      description:      values.description,
+      responsibilities: values.responsibilities ? splitLines(values.responsibilities) : [],
+      requirements:     splitLines(values.requirements),
+      required_skills:  values.required_skills ? splitLines(values.required_skills) : [],
+      benefits:         values.benefits ? splitLines(values.benefits) : [],
+      // Convert string inputs to numbers; omit if blank
+      ...(values.salary_min ? { salary_min: Number(values.salary_min) } : {}),
+      ...(values.salary_max ? { salary_max: Number(values.salary_max) } : {}),
+      // Append time component so Django DateTimeField parses correctly
+      ...(values.deadline ? { deadline: `${values.deadline}T00:00:00Z` } : {}),
     }
 
     if (isEditing && initialData?.id) {
       updateJob.mutate(
-        { id: initialData.id, data: formatted as any },
+        { id: initialData.id, data: payload },
         { onSuccess: () => { onSuccess?.(); onOpenChange(false) } },
       )
     } else {
-      createJob.mutate(formatted as any, {
+      createJob.mutate(payload, {
         onSuccess: () => { onSuccess?.(); onOpenChange(false); reset() },
       })
     }
@@ -123,18 +169,22 @@ export function CreateJobSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full sm:max-w-[600px] overflow-y-auto p-0" side="right">
+      <SheetContent className="w-full sm:max-w-[620px] overflow-y-auto p-0" side="right">
         <SheetHeader className="px-6 py-5 border-b border-border">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center">
-              {isEditing ? <Edit className="w-4 h-4 text-primary" /> : <Plus className="w-4 h-4 text-primary" />}
+              {isEditing
+                ? <Edit className="w-4 h-4 text-primary" />
+                : <Plus className="w-4 h-4 text-primary" />}
             </div>
             <div>
               <SheetTitle className="text-lg font-bold">
                 {isEditing ? 'Edit Job Posting' : 'Create New Job'}
               </SheetTitle>
               <SheetDescription className="text-xs">
-                {isEditing ? 'Update the job details below' : 'Fill in the details to post a new position'}
+                {isEditing
+                  ? 'Update the job details below'
+                  : 'Fill in the details to post a new position'}
               </SheetDescription>
             </div>
           </div>
@@ -142,6 +192,16 @@ export function CreateJobSheet({
 
         <form onSubmit={handleSubmit(onSubmit as any)} className="px-6 py-6">
           <FieldGroup>
+
+            {/* Company Name */}
+            <Field>
+              <FieldLabel className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                Company Name *
+              </FieldLabel>
+              <Input placeholder="e.g. Acme Corp" {...register('company_name')} />
+              <FieldError errors={[errors.company_name]} />
+            </Field>
+
             {/* Title */}
             <Field>
               <FieldLabel className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
@@ -151,8 +211,8 @@ export function CreateJobSheet({
               <FieldError errors={[errors.title]} />
             </Field>
 
+            {/* Department + Job Type */}
             <div className="grid grid-cols-2 gap-4">
-              {/* Department */}
               <Field>
                 <FieldLabel className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
                   Department *
@@ -164,7 +224,10 @@ export function CreateJobSheet({
                     <Select onValueChange={field.onChange} value={field.value}>
                       <SelectTrigger><SelectValue placeholder="Select..." /></SelectTrigger>
                       <SelectContent>
-                        {['Engineering', 'Product', 'Design', 'Marketing', 'Sales', 'HR', 'Finance', 'Operations', 'Legal', 'Data Science'].map((d) => (
+                        {[
+                          'Engineering', 'Product', 'Design', 'Marketing', 'Sales',
+                          'HR', 'Finance', 'Operations', 'Legal', 'Data Science',
+                        ].map((d) => (
                           <SelectItem key={d} value={d}>{d}</SelectItem>
                         ))}
                       </SelectContent>
@@ -174,31 +237,55 @@ export function CreateJobSheet({
                 <FieldError errors={[errors.department]} />
               </Field>
 
-              {/* Job Type */}
               <Field>
                 <FieldLabel className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
                   Job Type *
                 </FieldLabel>
                 <Controller
                   control={control}
-                  name="type"
+                  name="job_type"
                   render={({ field }) => (
                     <Select onValueChange={field.onChange} value={field.value}>
                       <SelectTrigger><SelectValue placeholder="Select..." /></SelectTrigger>
                       <SelectContent>
-                        {['Full-time', 'Part-time', 'Contract', 'Internship', 'Freelance'].map((t) => (
-                          <SelectItem key={t} value={t}>{t}</SelectItem>
-                        ))}
+                        <SelectItem value="full_time">Full-time</SelectItem>
+                        <SelectItem value="part_time">Part-time</SelectItem>
+                        <SelectItem value="contract">Contract</SelectItem>
+                        <SelectItem value="temporary">Temporary</SelectItem>
+                        <SelectItem value="internship">Internship</SelectItem>
                       </SelectContent>
                     </Select>
                   )}
                 />
-                <FieldError errors={[errors.type]} />
+                <FieldError errors={[errors.job_type]} />
               </Field>
             </div>
 
+            {/* Experience Level + Location */}
             <div className="grid grid-cols-2 gap-4">
-              {/* Location */}
+              <Field>
+                <FieldLabel className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                  Experience Level *
+                </FieldLabel>
+                <Controller
+                  control={control}
+                  name="experience_level"
+                  render={({ field }) => (
+                    <Select onValueChange={field.onChange} value={field.value}>
+                      <SelectTrigger><SelectValue placeholder="Select..." /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="entry">Entry Level</SelectItem>
+                        <SelectItem value="mid">Mid Level</SelectItem>
+                        <SelectItem value="senior">Senior</SelectItem>
+                        <SelectItem value="lead">Lead</SelectItem>
+                        <SelectItem value="executive">Executive</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  )}
+                />
+                <FieldError errors={[errors.experience_level]} />
+              </Field>
+
               <Field>
                 <FieldLabel className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
                   Location *
@@ -206,46 +293,70 @@ export function CreateJobSheet({
                 <Input placeholder="e.g. Berlin or Remote" {...register('location')} />
                 <FieldError errors={[errors.location]} />
               </Field>
-
-              {/* Salary */}
-              <Field>
-                <FieldLabel className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                  Salary Range
-                </FieldLabel>
-                <Input placeholder="e.g. $80k-$120k" {...register('salary')} />
-              </Field>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              {/* Status */}
+            {/* Remote toggle */}
+            <Field>
+              <Controller
+                control={control}
+                name="remote"
+                render={({ field }) => (
+                  <div className="flex items-center gap-3 py-1">
+                    <Switch
+                      id="remote-toggle"
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                    />
+                    <Label htmlFor="remote-toggle" className="text-sm font-medium cursor-pointer">
+                      Remote position
+                    </Label>
+                  </div>
+                )}
+              />
+            </Field>
+
+            {/* Salary range + currency */}
+            <div className="grid grid-cols-3 gap-3">
               <Field>
                 <FieldLabel className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                  Status
+                  Min Salary
+                </FieldLabel>
+                <Input type="number" min={0} placeholder="60000" {...register('salary_min')} />
+              </Field>
+              <Field>
+                <FieldLabel className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                  Max Salary
+                </FieldLabel>
+                <Input type="number" min={0} placeholder="90000" {...register('salary_max')} />
+              </Field>
+              <Field>
+                <FieldLabel className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                  Currency
                 </FieldLabel>
                 <Controller
                   control={control}
-                  name="status"
+                  name="currency"
                   render={({ field }) => (
                     <Select onValueChange={field.onChange} value={field.value}>
                       <SelectTrigger><SelectValue /></SelectTrigger>
                       <SelectContent>
-                        {['Draft', 'Active', 'Paused', 'Closed'].map((s) => (
-                          <SelectItem key={s} value={s}>{s}</SelectItem>
+                        {['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'NGN', 'GHS', 'ZAR'].map((c) => (
+                          <SelectItem key={c} value={c}>{c}</SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
                   )}
                 />
               </Field>
-
-              {/* Deadline */}
-              <Field>
-                <FieldLabel className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                  Deadline
-                </FieldLabel>
-                <Input type="date" {...register('deadline')} />
-              </Field>
             </div>
+
+            {/* Deadline */}
+            <Field>
+              <FieldLabel className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                Application Deadline
+              </FieldLabel>
+              <Input type="date" {...register('deadline')} />
+            </Field>
 
             {/* Description */}
             <Field>
@@ -253,11 +364,26 @@ export function CreateJobSheet({
                 Job Description *
               </FieldLabel>
               <Textarea
-                placeholder="Describe the role, team, and responsibilities..."
+                placeholder="Describe the role, team, and what success looks like..."
                 className="min-h-[120px] resize-none"
                 {...register('description')}
               />
               <FieldError errors={[errors.description]} />
+            </Field>
+
+            {/* Responsibilities */}
+            <Field>
+              <FieldLabel className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                Responsibilities
+              </FieldLabel>
+              <FieldDescription className="text-xs text-muted-foreground">
+                One responsibility per line
+              </FieldDescription>
+              <Textarea
+                placeholder={'Lead and mentor the engineering team\nDesign scalable backend systems\nCollaborate with cross-functional teams'}
+                className="min-h-[90px] resize-none font-mono text-sm"
+                {...register('responsibilities')}
+              />
             </Field>
 
             {/* Requirements */}
@@ -269,11 +395,26 @@ export function CreateJobSheet({
                 One requirement per line
               </FieldDescription>
               <Textarea
-                placeholder={"5+ years Python experience\nExperience with REST APIs\nStrong communication skills"}
+                placeholder={'5+ years Python experience\nExperience with REST APIs\nStrong communication skills'}
                 className="min-h-[100px] resize-none font-mono text-sm"
                 {...register('requirements')}
               />
               <FieldError errors={[errors.requirements]} />
+            </Field>
+
+            {/* Required Skills */}
+            <Field>
+              <FieldLabel className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                Required Skills
+              </FieldLabel>
+              <FieldDescription className="text-xs text-muted-foreground">
+                One skill per line
+              </FieldDescription>
+              <Textarea
+                placeholder={'Python\nDjango\nPostgreSQL\nDocker'}
+                className="min-h-[80px] resize-none font-mono text-sm"
+                {...register('required_skills')}
+              />
             </Field>
 
             {/* Benefits */}
@@ -285,7 +426,7 @@ export function CreateJobSheet({
                 One benefit per line
               </FieldDescription>
               <Textarea
-                placeholder={"Competitive salary\nRemote work options\nHealth & dental insurance"}
+                placeholder={'Competitive salary\nRemote work options\nHealth & dental insurance'}
                 className="min-h-[80px] resize-none font-mono text-sm"
                 {...register('benefits')}
               />
@@ -305,6 +446,7 @@ export function CreateJobSheet({
                 )}
               </Button>
             </Field>
+
           </FieldGroup>
         </form>
       </SheetContent>
