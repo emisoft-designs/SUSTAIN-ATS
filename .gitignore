@@ -96,3 +96,5 @@ celerybeat-schedule-wal
 *.bak
 *.orig
 .github/instructions/codacy.instructions.md
+**/prompts.md
+**/prompts.yaml

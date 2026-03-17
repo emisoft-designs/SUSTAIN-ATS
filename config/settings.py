@@ -249,7 +249,7 @@ SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET")
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
 PASSWORD_RESET_REDIRECT_URL = os.getenv(
     "PASSWORD_RESET_REDIRECT_URL",
-    f"{FRONTEND_URL}/auth/reset-password",
+    f"{FRONTEND_URL}/reset-password",
 )
 
 # ---------------------------------------------------------------------------

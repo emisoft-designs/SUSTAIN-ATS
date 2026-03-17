@@ -25,6 +25,7 @@ services:
       - .:/app                  # live source mount
       - /app/.venv              # keep container's venv, don't overwrite with host
       - /app/staticfiles        # keep container's staticfiles
+      - /app/.cache             # keep pre-downloaded HF model from image
     environment:
       DEBUG: "True"
     # Give runserver time to wait for DB (up to 30s) + Django startup
@@ -35,8 +36,7 @@ services:
     volumes:
       - .:/app
       - /app/.venv
+      - /app/.cache             # keep pre-downloaded HF model from image
 
-  celery-beat:
-    volumes:
-      - .:/app
-      - /app/.venv
+  # celery-beat: no bind mount — beat only reads task schedules,
+  # doesn't benefit from live code reload, and avoids WSL2 mount race.
