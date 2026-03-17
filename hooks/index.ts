@@ -1,0 +1,18 @@
+// client/hooks/index.ts
+// Central barrel — import all hooks from "@/hooks"
+
+export * from "./use-auth"
+export { useUsers, useUser, useUpdateUser, useAdminSoftDeleteUser, useAdminCancelDeletion } from "./use-users"
+export * from "./use-candidates"
+export * from "./use-jobs"
+export * from "./use-applications"
+export * from "./use-recruiter"
+export * from "./use-interviewer"
+export * from "./use-matching"
+export * from "./use-onboarding"
+export * from "./use-notifications"
+export * from "./use-chat"
+export * from "./use-analytics"
+export * from "./use-admin"
+export * from "./use-home"
+export * from "./use-in-view-animate"
