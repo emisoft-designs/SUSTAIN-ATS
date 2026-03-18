@@ -49,9 +49,10 @@ export function MatchScoreBadge({ score, breakdown, size = 'md' }: MatchScoreBad
             </div>
 
             {[
-              { label: 'Skill Overlap', value: breakdown.skill_overlap },
-              { label: 'Experience', value: breakdown.experience_match },
-              { label: 'Semantic', value: breakdown.embedding_similarity },
+              
+              { label: 'Semantic Score', value: breakdown.similarity_score },
+              { label: 'Match Score', value: breakdown.rerank_score },
+              { label: 'Aggregated Score', value: breakdown.ranking_score },
             ].map(({ label, value }) => (
               <div key={label} className="space-y-1">
                 <div className="flex justify-between text-xs text-muted-foreground">

@@ -22,6 +22,7 @@ import { Label } from '@/components/ui/label'
 import { useCreateJob, useUpdateJob } from '@/hooks/use-jobs'
 import type { JobPost } from '@/types/jobs.types'
 import type { JobCreatePayload } from '@/services/jobs.service'
+import { Job } from '@/types/jobs'
 
 // ─── Schema ────────────────────────────────────────────────────────────────────
 
@@ -48,12 +49,20 @@ type JobFormValues = z.infer<typeof jobSchema>
 
 // ─── Props ─────────────────────────────────────────────────────────────────────
 
+// interface CreateJobSheetProps {
+//   open: boolean
+//   onOpenChange: (open: boolean) => void
+//   onSuccess?: () => void
+//   /** Raw JobPost from the API — used when editing an existing post. */
+//   initialData?: JobPost | null
+//   isEditing?: boolean
+// }
+
 interface CreateJobSheetProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   onSuccess?: () => void
-  /** Raw JobPost from the API — used when editing an existing post. */
-  initialData?: JobPost | null
+  initialData?: Job | JobPost | null   // ← accept both
   isEditing?: boolean
 }
 

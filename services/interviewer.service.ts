@@ -99,7 +99,7 @@ export interface InterviewerProfileUpdatePayload {
     bio?: string
     linkedin?: string
     /** UUID of an InterviewerCompany to link (admin / self-update) */
-    company?: string | null
+    company?: InterviewerCompanySummary | ''
 }
 
 export interface ScheduleLivePayload {

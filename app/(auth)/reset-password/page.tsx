@@ -39,6 +39,9 @@ const ROLE_REDIRECT: Record<UserRole, string> = {
   candidate:    '/candidate/',
 }
 
+// type Input = z.input<typeof schema>;
+// type Output = z.output<typeof schema>;
+
 // ── Page ──────────────────────────────────────────────────────────────────────
 export default function ResetPasswordPage() {
   const router       = useRouter()
@@ -85,7 +88,7 @@ export default function ResetPasswordPage() {
   // ── Form ───────────────────────────────────────────────────────────────────
   const { register, handleSubmit, formState: { errors } } = useForm<Values>({
     resolver: zodResolver(schema),
-  })
+  });
 
   const onSubmit = async (data: Values) => {
     if (!token) return

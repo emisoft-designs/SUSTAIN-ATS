@@ -12,7 +12,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Card, CardContent } from '@/components/ui/card'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { MatchScoreBadge } from '@/components/jobs/match-score-badge'
-import type { Job } from '@/types/jobs'
+import type { Job } from '@/types'
 import { cn } from '@/lib/utils'
 
 const STATUS_STYLES: Record<string, string> = {
@@ -61,8 +61,8 @@ export function JobCard({
   const isRecruiter = userRole === 'recruiter'
   const isGrid = viewMode === 'grid'
 
-  const postedAgo = job.posted_date
-    ? formatDistanceToNow(new Date(job.posted_date), { addSuffix: true })
+  const postedAgo = job.created_at
+    ? formatDistanceToNow(new Date(job.created_at), { addSuffix: true })
     : ''
 
   return (
@@ -112,10 +112,10 @@ export function JobCard({
                   </h3>
                   <div className="flex items-center gap-2 mt-0.5">
                     <span className="text-sm text-primary font-medium">{job.department}</span>
-                    {job.company && (
+                    {job.company_name && (
                       <>
                         <span className="text-muted-foreground/40">{'•'}</span>
-                        <span className="text-sm text-muted-foreground truncate">{job.company}</span>
+                        <span className="text-sm text-muted-foreground truncate">{job.company_name}</span>
                       </>
                     )}
                   </div>
@@ -146,8 +146,8 @@ export function JobCard({
               </span>
               <span className="flex items-center gap-1.5">
                 <Briefcase className="w-3.5 h-3.5" />
-                <span className={cn('px-1.5 py-0.5 rounded text-xs font-medium', TYPE_COLORS[job.type] ?? 'bg-muted text-muted-foreground')}>
-                  {job.type}
+                <span className={cn('px-1.5 py-0.5 rounded text-xs font-medium', TYPE_COLORS[job.job_type] ?? 'bg-muted text-muted-foreground')}>
+                  {job.job_type}
                 </span>
               </span>
               {job.salary && (

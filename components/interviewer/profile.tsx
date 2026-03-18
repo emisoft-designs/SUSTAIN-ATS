@@ -152,6 +152,7 @@ function toForm(profile: InterviewerProfile): FormState {
     is_available:           profile.is_available ?? true,
     bio:                    profile.bio ?? '',
     linkedin:               profile.linkedin ?? '',
+    company:                profile.company ?? ''
   }
 }
 

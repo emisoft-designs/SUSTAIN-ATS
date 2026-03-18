@@ -2,7 +2,12 @@
 
 import { ApplicationStage, ApplicationStatus } from "./applications.types"
 import { AuthUser } from "./auth.types"
+import { JobPost, JobPostSummary } from "./jobs.types"
 
+/**
+ * Paginated list response for `GET /api/v1/jobs/`.
+ * `results` type depends on auth state.
+ */
 export interface PaginatedResponse<T> {
   count: number
   next?: string | null
@@ -86,3 +91,11 @@ export interface TrendSeries {
   value: number
   label?: string
 }
+
+
+/** Unauthenticated list response */
+export type PublicJobListResponse = PaginatedResponse<JobPostSummary>;
+ 
+/** Authenticated list response */
+export type AuthJobListResponse = PaginatedResponse<JobPost>;
+ 

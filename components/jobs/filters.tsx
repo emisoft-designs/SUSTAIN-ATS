@@ -143,7 +143,7 @@ export function JobsFilters({ filters, jobs }: JobsFiltersProps) {
   )
 
   const locations = Array.from(new Set(jobs.map((j) => j.location).filter(Boolean)))
-  const types = Array.from(new Set(jobs.map((j) => j.type).filter(Boolean)))
+  const types = Array.from(new Set(jobs.map((j) => j.job_type).filter(Boolean)))
   const departments = Array.from(new Set(jobs.map((j) => j.department).filter(Boolean)))
 
   return (

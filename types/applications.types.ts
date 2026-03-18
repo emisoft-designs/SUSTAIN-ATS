@@ -3,15 +3,15 @@
 import type { VerificationStatus } from "@/types/candidate.types"
 
 export type ApplicationStage =
-  | 'applied'
-  | 'screening'
-  | 'background'
-  | 'assessment'
-  | 'video_intro'
-  | 'interview'
-  | 'offer'
-  | 'hired'
-  | 'rejected'
+  | "APPLIED"
+  | "SCREENING"
+  | "BACKGROUND"
+  | "ASSESSMENT"
+  | "VIDEO_INTRO"
+  | "INTERVIEW"
+  | "OFFER"
+  | "HIRED"
+  | "REJECTED";
 
 export type ApplicationStatus = 'active' | 'withdrawn' | 'rejected' | 'accepted' | 'on_hold'
 

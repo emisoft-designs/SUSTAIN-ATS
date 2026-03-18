@@ -137,7 +137,7 @@ function UpcomingRowSkeleton() {
 
 export default function InterviewerDashboard() {
   const { user } = useAuth()
-  const firstName = user?.first_name ?? user?.name?.split(' ')[0] ?? 'there'
+  const firstName = user?.first_name ?? user?.full_name?.split(' ')[0] ?? 'there'
 
   const { data: processData, isLoading: processesLoading } = useInterviewProcesses()
   const { data: scheduledData, isLoading: scheduledLoading } = useLiveInterviews({ status: 'scheduled' })
