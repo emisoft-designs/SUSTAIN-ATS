@@ -82,13 +82,13 @@ function roleBadgeVariant(role: string): 'default' | 'secondary' | 'outline' | '
   }
 }
 
-function jobStatusColor(isActive: boolean, isPublished: boolean): string {
+function jobStatusColor(isActive?:boolean, isPublished?:boolean): string {
   if (isPublished && isActive) return 'bg-emerald-100 text-emerald-700 border-emerald-200'
   if (isPublished && !isActive) return 'bg-amber-100 text-amber-700 border-amber-200'
   return 'bg-slate-100 text-slate-600 border-slate-200'
 }
 
-function jobStatusLabel(isActive: boolean, isPublished: boolean): string {
+function jobStatusLabel(isActive?:boolean, isPublished?:boolean): string {
   if (isPublished && isActive) return 'Active'
   if (isPublished && !isActive) return 'Paused'
   return 'Draft'
@@ -662,7 +662,7 @@ export default function AdminDashboardPage() {
                           </span>
                         </td>
                         <td className="px-4 py-3 text-xs text-muted-foreground">
-                          {formatDate(job.created_at)}
+                          {formatDate(job.created_at ?? "")}
                         </td>
                       </tr>
                     ))

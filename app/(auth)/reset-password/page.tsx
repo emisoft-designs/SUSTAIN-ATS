@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { toast } from 'sonner'
 import { authService } from '@/services/auth.service'
-import apiClient from '@/services/api-client'
+import apiClient from '@/lib/api-client'
 import { QUERY_KEYS } from '@/constants'
 import type { AuthUser, UserRole } from '@/types'
 

@@ -178,8 +178,8 @@ function JobDetailSheet({ jobId, open, onClose }: JobDetailSheetProps) {
   React.useEffect(() => {
     if (job) {
       setTitle(job.title)
-      setLocation(job.location)
-      setIsActive(job.is_active)
+      setLocation(job.location ?? "")
+      setIsActive(job.is_active ?? false)
       setEditMode(false)
     }
   }, [job])

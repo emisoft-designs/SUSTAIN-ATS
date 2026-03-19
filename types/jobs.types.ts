@@ -2,413 +2,458 @@
  * jobs.types.ts
  * TypeScript typings for the Jobs App API (`/api/v1/jobs/`)
  *
- * Generated from:
- *   - apps/jobs/models.py
- *   - apps/jobs/serializers.py
- *   - apps/jobs/views.py
- *   - apps/jobs/filters.py
- *   - apps/jobs/services.py
+ * Role-based data visibility rules:
+ *   - JobPost (public)   — visible to all authenticated users & unauthenticated guests
+ *   - JobPost (private)  — recruiter_name, is_published, recruiter UUID — staff-only
+ *   - applications_count — aggregate only; never exposes individual application records
+ *   - match_score / match_breakdown — candidate-facing only; populated from JobMatchScore
+ *   - Recruiters see only their own jobs (server-enforced; reflected in type semantics)
+ *   - Candidates see aggregate counts, never other candidates' application records
  */
 
-import { ApplicationStage } from "./applications.types";
-import { JobMatchScore } from "./matching.types";
-
+import type { ApplicationStage } from './applications.types'
+import type { JobMatchScore } from './matching.types'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Enums
 // ─────────────────────────────────────────────────────────────────────────────
 
 export type JobType =
-  | "full_time"
-  | "part_time"
-  | "contract"
-  | "temporary"
-  | "internship";
+  | 'full_time'
+  | 'part_time'
+  | 'contract'
+  | 'temporary'
+  | 'internship'
 
 export type ExperienceLevel =
-  | "entry"
-  | "mid"
-  | "senior"
-  | "lead"
-  | "executive";
+  | 'entry'
+  | 'mid'
+  | 'senior'
+  | 'lead'
+  | 'executive'
 
-export type JobStatus =
-  | "active"
-  | "paused"
-  | "closed"
-  | "draft";
-
+/**
+ * Derived UI status — not stored on the backend.
+ * Computed client-side from is_active + is_published.
+ *
+ *   Active  = is_active=true  + is_published=true
+ *   Draft   = is_active=true  + is_published=false
+ *   Paused  = is_active=false + any is_published
+ *   Closed  = reserved for future use
+ */
+export type DerivedJobStatus = 'Active' | 'Paused' | 'Draft' | 'Closed'
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Core Models
+// Backend model — raw API response
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Full job post — returned for authenticated users.
- * Corresponds to `JobPostSerializer`.
+ * Raw job post returned by the API.
+ *
+ * `id` is always present on API responses.  All other fields may be absent
+ * depending on the serializer used (summary vs full) and the user's role.
+ *
+ * Do NOT add UI-derived fields (status string, salary string, match_score)
+ * here — those belong on `UIJobPost`.
  */
 export interface JobPost {
-  id?: string;                     // UUID
-  recruiter?: string;              // UUID — FK to User
-  recruiter_name?: string;         // read-only: recruiter.get_full_name()
-  title?: string;
-  slug?: string;                   // read-only, auto-generated
-  description?: string;
-  company_name?: string;
-  department?: string;
-  location?: string;
-  remote?: boolean;
-  job_type?: JobType | string;
-  experience_level?: ExperienceLevel;
-  salary_min?: number;
-  salary_max?: number;
-  currency?: string;               // default: "EUR"
-  responsibilities?: string[];
-  requirements?: string[];
-  benefits?: string[];
-  required_skills?: string[];
-  deadline?: string | null;        // ISO 8601
-  is_active?: boolean;
-  is_published?: boolean;
-  applications_count?: number;     // read-only, cached
-  ai_summary?: string | null;      // read-only, LLM-generated
-  created_at?: string;             // ISO 8601, read-only
-  updated_at?: string;             // ISO 8601, read-only
+  // ── Identity ────────────────────────────────────────────────────────────────
+  id: string
+  slug?: string                   // read-only, auto-generated
 
-  // Computed for candidate view
-  match_score?: number;
-  match_breakdown?: MatchBreakdown;
-  saved?: boolean;
-  status?: JobStatus | string
-  salary?: number | string
-  applied?: boolean; 
+  // ── Staff-only (not exposed to candidates / public) ──────────────────────────
+  recruiter?: string              // UUID → User
+  recruiter_name?: string         // recruiter.get_full_name(), read-only
+
+  // ── Core ────────────────────────────────────────────────────────────────────
+  title: string
+  description?: string
+  company_name: string
+  department?: string
+  location?: string
+  remote?: boolean
+  job_type?: JobType
+  experience_level?: ExperienceLevel
+
+  // ── Compensation ─────────────────────────────────────────────────────────────
+  salary_min?: number | null
+  salary_max?: number | null
+  currency?: string               // default: 'EUR'
+
+  // ── Content arrays ──────────────────────────────────────────────────────────
+  responsibilities?: string[]
+  requirements?: string[]
+  benefits?: string[]
+  required_skills?: string[]
+
+  // ── Scheduling ───────────────────────────────────────────────────────────────
+  deadline?: string | null        // ISO 8601
+
+  // ── Status flags (recruiter/admin only) ──────────────────────────────────────
+  is_active?: boolean
+  is_published?: boolean
+
+  // ── Aggregate — visible to all; individual records are access-controlled ─────
+  applications_count?: number     // read-only, cached
+
+  // ── AI (read-only) ───────────────────────────────────────────────────────────
+  ai_summary?: string | null
+
+  // ── Timestamps (read-only) ───────────────────────────────────────────────────
+  created_at?: string
+  updated_at?: string
 }
 
 /**
- * Summary job post — returned for unauthenticated / public users.
+ * Summary shape returned to unauthenticated / public users.
  * Corresponds to `JobPostSummarySerializer`.
+ * No recruiter info, no is_published, no descriptions.
  */
-export interface JobPostSummary {
-  id: string;                     // UUID
-  title: string;
-  slug: string;
-  company_name: string;
-  location: string;
-  remote: boolean;
-  job_type: JobType;
-  experience_level: ExperienceLevel;
-  salary_min: number | null;
-  salary_max: number | null;
-  currency: string;
-  deadline: string | null;        // ISO 8601
-  is_active: boolean;
-  created_at: string;             // ISO 8601
+export interface JobPostSummary
+  extends Pick<
+    JobPost,
+    | 'id' | 'slug' | 'title' | 'company_name' | 'location' | 'remote'
+    | 'job_type' | 'experience_level' | 'salary_min' | 'salary_max'
+    | 'currency' | 'deadline' | 'is_active' | 'created_at'
+  > {
+  id: string
+  slug: string
+  title: string
+  company_name: string
+  location: string
+  remote: boolean
+  job_type: JobType
+  experience_level: ExperienceLevel
+  salary_min: number | null
+  salary_max: number | null
+  currency: string
+  deadline: string | null
+  is_active: boolean
+  created_at: string
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Match breakdown — candidate context only
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Match breakdown — populated from `JobMatchScore` in candidate views only.
+ * Never shown to other candidates, staff, or unauthenticated users.
+ */
 export interface MatchBreakdown {
-  similarity_score: number;       // cosine similarity [0–1]
-  rerank_score: number;           // normalized cross-encoder score [0–1]
-  ranking_score: number;          // weighted aggregate [0–1]
-  confidence: number;             // LLM confidence [0–1]
-  llm_reviewed: boolean;
-  strengths: string[];
-  // skill_overlap: number;
-  // experience_match: number;
-  gaps: string[];
-  recommendation: string;         // 'strong_match' | 'match' | 'weak_match' | 'no_match'
-  justification?: string;
+  /** pgvector cosine similarity [0–1] */
+  similarity_score: number
+  /** Normalised cross-encoder rerank score [0–1] */
+  rerank_score: number
+  /** Weighted aggregate ranking score [0–1] */
+  ranking_score: number
+  /** LLM confidence in its assessment [0–1] */
+  confidence: number
+  /** Whether the LLM review pass has completed */
+  llm_reviewed: boolean
+  /** LLM-identified candidate strengths for this role */
+  strengths: string[]
+  /** LLM-identified skill / experience gaps */
+  gaps: string[]
+  /** 'strong_match' | 'match' | 'weak_match' | 'no_match' */
+  recommendation: string
+  /** 2–3 sentence LLM justification */
+  justification?: string
 }
 
-
 // ─────────────────────────────────────────────────────────────────────────────
-// Request Bodies
+// UI shape — component-facing, role-aware
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Body for `POST /api/v1/jobs/`.
- * Corresponds to `JobPostCreateSerializer`.
+ * Normalised job post used by all UI components.
+ *
+ * Built from `JobPost` via `toUIJobPost()`.  Components accept `UIJobPost`
+ * rather than the raw `JobPost` so they never deal with optional-hell or
+ * raw enum values — all presentation decisions are resolved here.
+ *
+ * Access-control semantics per field:
+ *   applications_count  — always present (aggregate only, never individual records)
+ *   match_score / match_breakdown — undefined unless userRole === 'candidate'
+ *   is_published / recruiter_name — undefined unless userRole is staff
+ *   saved / applied               — undefined unless userRole === 'candidate'
  */
+export interface UIJobPost {
+  // ── Always present ─────────────────────────────────────────────────────────
+  id: string
+  title: string
+  company_name: string
+  location: string
+  remote: boolean
+  /** Human-readable label, e.g. 'Full-time' */
+  job_type: string
+  /** Derived from is_active + is_published */
+  status: DerivedJobStatus
+  /** Aggregate application count — never individual records */
+  applications_count: number
+
+  // ── Presentation helpers ─────────────────────────────────────────────────────
+  /** Formatted salary string, e.g. '$60,000 – $85,000'. undefined when not set. */
+  salary?: string
+  /** Raw values preserved for filter / sort */
+  salary_min?: number | null
+  salary_max?: number | null
+  currency?: string
+  /** Human-readable experience level label, e.g. 'Senior' */
+  experience_level?: string
+  /** Alias for experience_level — consumed by JobCard */
+  seniority_level?: string
+
+  // ── Content ──────────────────────────────────────────────────────────────────
+  department?: string
+  description?: string
+  responsibilities?: string[]
+  requirements?: string[]
+  benefits?: string[]
+  /** required_skills from backend — aliased for JobCard / ViewJobDialog */
+  skills_required: string[]
+  deadline?: string | null
+  ai_summary?: string | null
+  slug?: string
+  created_at?: string
+  updated_at?: string
+
+  // ── Staff-only (undefined for candidates / public) ───────────────────────────
+  recruiter?: string
+  recruiter_name?: string
+  is_active?: boolean
+  is_published?: boolean
+
+  // ── Candidate-only (undefined for staff / public) ────────────────────────────
+  /**
+   * AI match percentage 0–100.
+   * Populated only when the component is rendered in a candidate context
+   * from `JobMatchScore.match_percentage`.
+   */
+  match_score?: number
+  /**
+   * Detailed AI breakdown.
+   * Populated only in candidate context from `JobMatchScore`.
+   * Interviewers receive this via the application detail view, not the job list.
+   */
+  match_breakdown?: MatchBreakdown
+  /** Whether the authenticated candidate has saved this job */
+  saved?: boolean
+  /** Whether the authenticated candidate has already applied */
+  applied?: boolean
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Request bodies
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Body for POST /api/v1/jobs/. Corresponds to `JobPostCreateSerializer`. */
 export interface CreateJobPostBody {
-  title: string;
-  description: string;
-  company_name: string;
-  department?: string;
-  location?: string;
-  remote?: boolean;
-  job_type?: JobType;
-  experience_level?: ExperienceLevel;
-  salary_min?: number | null;
-  salary_max?: number | null;
-  currency?: string;
-  responsibilities?: string[];
-  requirements?: string[];
-  benefits?: string[];
-  required_skills?: string[];
-  deadline?: string | null;       // ISO 8601
+  title: string
+  description: string
+  company_name: string
+  department?: string
+  location?: string
+  remote?: boolean
+  job_type?: JobType
+  experience_level?: ExperienceLevel
+  salary_min?: number | null
+  salary_max?: number | null
+  currency?: string
+  responsibilities?: string[]
+  requirements?: string[]
+  benefits?: string[]
+  required_skills?: string[]
+  deadline?: string | null
 }
 
-/**
- * Body for `PATCH /api/v1/jobs/{id}/` — all fields optional.
- */
-export type UpdateJobPostBody = Partial<CreateJobPostBody>;
-
+/** Body for PATCH /api/v1/jobs/{id}/ — all fields optional */
+export type UpdateJobPostBody = Partial<CreateJobPostBody>
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Query Parameters
+// Query parameters
 // ─────────────────────────────────────────────────────────────────────────────
-
-/**
- * Query parameters for `GET /api/v1/jobs/`.
- * Combines DjangoFilterBackend (JobPostFilter), SearchFilter, and OrderingFilter.
- */
-export interface ListJobPostsParams {
-  /** Full-text search across title, company_name, location, description */
-  search?: string;
-
-  /** Ordering field. Prefix with `-` for descending. */
-  ordering?:
-    | "created_at"
-    | "-created_at"
-    | "deadline"
-    | "-deadline"
-    | "salary_min"
-    | "-salary_min"
-    | "salary_max"
-    | "-salary_max";
-
-  // ── JobPostFilter fields ──────────────────────────────────────────────────
-  job_type?: JobType;
-  experience_level?: ExperienceLevel;
-  remote?: boolean;
-  location?: string;
-  company_name?: string;
-  is_active?: boolean;
-
-  /** Salary minimum greater than or equal to */
-  salary_min_gte?: number;
-
-  /** Salary maximum less than or equal to */
-  salary_max_lte?: number;
-
-  /** Filter jobs with deadline on or after this date (ISO 8601) */
-  deadline_after?: string;
-
-  /** Pagination page number */
-  page?: number;
-}
 
 export interface JobFilters {
-  search?: string;
-  job_type?: string | string[];
-  experience_level?: string | string[];
-  location?: string | string[];
-  department?: string | string[];
-  is_active?: boolean;
-  is_published?: boolean;
-  salary_min?: number;
-  salary_max?: number;
-  ordering?: string;
-  page?: number;
-  page_size?: number;
+  search?: string
+  ordering?:
+    | 'created_at' | '-created_at'
+    | 'deadline'   | '-deadline'
+    | 'salary_min' | '-salary_min'
+    | 'salary_max' | '-salary_max'
+  job_type?: JobType | JobType[]
+  experience_level?: ExperienceLevel | ExperienceLevel[]
+  location?: string | string[]
+  department?: string | string[]
+  is_active?: boolean
+  is_published?: boolean
+  salary_min_gte?: number
+  salary_max_lte?: number
+  deadline_after?: string
+  page?: number
+  page_size?: number
 }
 
-
 // ─────────────────────────────────────────────────────────────────────────────
-// Response Bodies
+// Response shapes
 // ─────────────────────────────────────────────────────────────────────────────
 
-/**
- * Response for `POST /api/v1/jobs/{id}/publish/`
- * and `POST /api/v1/jobs/{id}/unpublish/`.
- */
 export interface MessageResponse {
-  message: string;
+  message: string
 }
 
 /**
- * Response for `GET /api/v1/jobs/{id}/pipeline/`.
+ * Pipeline summary — recruiter / admin only.
+ * Exposes aggregate stage counts; never individual application records.
  */
 export interface PipelineSummary {
-  job_id: string;                 // UUID
-  title: string;
-  total_applications: number;
-  by_stage: Record<ApplicationStage, number>;
+  job_id: string
+  title: string
+  total_applications: number
+  by_stage: Partial<Record<ApplicationStage, number>>
 }
 
-
 // ─────────────────────────────────────────────────────────────────────────────
-// AI / Matching
+// Label maps
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** A candidate reference nested inside `JobMatchScore`. */
-export interface CandidateRef {
-  id: string;                     // UUID
-  full_name: string;
+export const JOB_TYPE_LABELS: Record<JobType, string> = {
+  full_time:  'Full-time',
+  part_time:  'Part-time',
+  contract:   'Contract',
+  temporary:  'Temporary',
+  internship: 'Internship',
 }
 
-/** A job reference nested inside `JobMatchScore`. */
-export interface JobRef {
-  id: string;                     // UUID
-  title: string;
+export const EXPERIENCE_LEVEL_LABELS: Record<ExperienceLevel, string> = {
+  entry:     'Entry Level',
+  mid:       'Mid Level',
+  senior:    'Senior',
+  lead:      'Lead',
+  executive: 'Executive',
 }
 
-/**
- * Single AI match score record.
- * Returned by `GET /api/v1/jobs/{id}/recommended_candidates/`.
- * Corresponds to `JobMatchScoreSerializer` (apps/matching).
- */
-// export interface JobMatchScore {
-//   id: string;                     // UUID
-//   candidate: CandidateRef;
-//   job: JobRef;
-//   vector_score: number;           // pgvector cosine similarity (0–1)
-//   ranking_score: number;          // post-reranking LLM score (0–100)
-//   llm_review: string;             // LLM-generated textual review of the match
-//   computed: boolean;              // whether scores have been computed
-//   computed_at: string | null;     // ISO 8601, timestamp of last computation
-// }
-
+/** Reverse map: human label → backend job_type value */
+export const JOB_TYPE_BY_LABEL: Record<string, JobType> = Object.fromEntries(
+  (Object.entries(JOB_TYPE_LABELS) as [JobType, string][]).map(([k, v]) => [v, k]),
+)
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Errors
+// Transform helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Feature-disabled response (HTTP 503) */
-export interface FeatureDisabledError {
-  detail: string;
+/** Derive DerivedJobStatus from backend boolean flags */
+export function deriveJobStatus(
+  post: Pick<JobPost, 'is_active' | 'is_published'>,
+): DerivedJobStatus {
+  if (post.is_active && post.is_published)  return 'Active'
+  if (post.is_active && !post.is_published) return 'Draft'
+  if (!post.is_active)                      return 'Paused'
+  return 'Closed'
 }
 
-/** Field-level validation error (HTTP 400) */
-export type ValidationError = Record<string, string[]>;
-
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Notification Types
-// ─────────────────────────────────────────────────────────────────────────────
-
-/** Notification types emitted by the Jobs app */
-export type JobsNotificationType = "new_job_posted";
-
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Label Maps
-// ─────────────────────────────────────────────────────────────────────────────
-
-const JOB_TYPE_LABELS: Record<string, string> = {
-  full_time:  "Full-time",
-  part_time:  "Part-time",
-  contract:   "Contract",
-  temporary:  "Temporary",
-  internship: "Internship",
-};
-
-const EXPERIENCE_LEVEL_LABELS: Record<string, string> = {
-  entry:     "Entry Level",
-  mid:       "Mid Level",
-  senior:    "Senior",
-  lead:      "Lead",
-  executive: "Executive",
-};
-
-/** Reverse map: human label → backend job_type value (used when sending filters) */
-export const JOB_TYPE_BY_LABEL: Record<string, string> = Object.fromEntries(
-  Object.entries(JOB_TYPE_LABELS).map(([k, v]) => [v, k]),
-);
-
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Helpers
-// ─────────────────────────────────────────────────────────────────────────────
-
-function deriveStatus(post: JobPost): string {
-  if (post.is_active && post.is_published)   return "Active";
-  if (post.is_active && !post.is_published)  return "Paused";
-  if (!post.is_active && post.is_published)  return "Closed";
-  return "Draft";
-}
-
-function formatSalary(
-  min?: number,
-  max?: number,
-  currency = "USD",
+/** Format salary range as a human-readable string */
+export function formatSalary(
+  min?: number | null,
+  max?: number | null,
+  currency = 'EUR',
 ): string | undefined {
-  if (min == null && max == null) return undefined;
-
+  if (min == null && max == null) return undefined
   const fmt = (v: number) =>
-    new Intl.NumberFormat("en-US", {
-      style: "currency",
+    new Intl.NumberFormat('en-US', {
+      style: 'currency',
       currency,
       maximumFractionDigits: 0,
-    }).format(v);
-
-  if (min != null && max != null) return `${fmt(min)} – ${fmt(max)}`;
-  if (min != null) return `From ${fmt(min)}`;
-  if (max != null) return `Up to ${fmt(max)}`;
+    }).format(v)
+  if (min != null && max != null) return `${fmt(min)} – ${fmt(max)}`
+  if (min != null) return `From ${fmt(min)}`
+  if (max != null) return `Up to ${fmt(max)}`
 }
 
+/**
+ * Convert a raw API `JobPost` to the normalised `UIJobPost`.
+ *
+ * Candidate-specific fields (match_score, match_breakdown, saved, applied)
+ * are injected via `candidateExtras` by the calling hook/component, keeping
+ * this function free of any data-fetching concerns.
+ */
+export function toUIJobPost(
+  post: JobPost,
+  candidateExtras?: {
+    match_score?: number
+    match_breakdown?: MatchBreakdown
+    saved?: boolean
+    applied?: boolean
+  },
+): UIJobPost {
+  const jobTypeLabel = post.job_type
+    ? (JOB_TYPE_LABELS[post.job_type] ?? post.job_type)
+    : ''
+  const expLabel = post.experience_level
+    ? (EXPERIENCE_LEVEL_LABELS[post.experience_level] ?? post.experience_level)
+    : undefined
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Transforms
-// ─────────────────────────────────────────────────────────────────────────────
-
-/** Convert a backend `JobPost` to the UI `Job` shape. */
-export function Job(post: JobPost): Promise<JobPost> {
   return {
-    id:                 post.id,
-    recruiter:          post.recruiter,
-    title:              post.title,
-    slug:               post.slug,
-    description:        post.description,
-    department:         post.department,
-    company_name:       post.company_name,
-    location:           post.location,
-    remote:             post.remote,
-    job_type:           JOB_TYPE_LABELS[post.job_type ?? ""] ?? post.job_type ?? "",
-    status:             deriveStatus(post),
-    salary:             formatSalary(post.salary_min, post.salary_max, post.currency),
-    skills_required:    post.required_skills ?? [],
-    seniority_level:    EXPERIENCE_LEVEL_LABELS[post.experience_level ?? ""] ?? post.experience_level,
-    created_at:         post.created_at,
-    deadline:           post.deadline,
-    applicants:         post.applications_count,
-    responsibilities:   post.responsibilities ?? [],
-    requirements:       post.requirements ?? [],
-    benefits:           post.benefits ?? [],
-    saved:              post.saved,
-    is_published:       post.is_published,
-    applications_count: post.applications_count,
-    applied:            post.applied,
-    match_score:        post.match_score,
-    match_breakdown:    post.match_breakdown,
-    ai_summary:         post.ai_summary,
-  } as const;
-} 
+    id:                post.id,
+    title:             post.title,
+    company_name:      post.company_name,
+    location:          post.location ?? '',
+    remote:            post.remote ?? false,
+    job_type:          jobTypeLabel,
+    experience_level:  expLabel,
+    seniority_level:   expLabel,
+    status:            deriveJobStatus(post),
+    salary:            formatSalary(post.salary_min, post.salary_max, post.currency),
+    salary_min:        post.salary_min,
+    salary_max:        post.salary_max,
+    currency:          post.currency,
+    department:        post.department,
+    description:       post.description,
+    responsibilities:  post.responsibilities  ?? [],
+    requirements:      post.requirements      ?? [],
+    benefits:          post.benefits          ?? [],
+    skills_required:   post.required_skills   ?? [],
+    deadline:          post.deadline,
+    created_at:        post.created_at,
+    updated_at:        post.updated_at,
+    slug:              post.slug,
+    ai_summary:        post.ai_summary,
+    applications_count: post.applications_count ?? 0,
+    // Staff-only — undefined for candidates / public
+    recruiter:         post.recruiter,
+    recruiter_name:    post.recruiter_name,
+    is_active:         post.is_active,
+    is_published:      post.is_published,
+    // Candidate extras — only set when explicitly provided
+    match_score:       candidateExtras?.match_score,
+    match_breakdown:   candidateExtras?.match_breakdown,
+    saved:             candidateExtras?.saved,
+    applied:           candidateExtras?.applied,
+  }
+}
 
 /**
- * Build a lightweight `JobPost` from a `JobMatchScore` (candidate Recommended tab).
- * Uses the nested `job_detail` object returned by the API.
- * `match_score` is expressed as a percentage (0–100).
+ * Build a `UIJobPost` from a `JobMatchScore` for the candidate Recommended tab.
+ * Uses the nested `job_detail` from the serializer; populates match data from score.
  */
-export function matchScoreToJob(score: JobMatchScore): JobPost {
-  const job = score.job_detail;
+export function matchScoreToUIJobPost(score: JobMatchScore): UIJobPost {
+  const job = score.job_detail
   return {
     id:               job.id,
     title:            job.title,
-    slug:             "",
-    description:      "",
-    department:       "",
     company_name:     job.company_name,
-    location:         job.location,
+    location:         job.location ?? '',
     remote:           false,
-    job_type:         JOB_TYPE_LABELS[job.job_type ?? "full_time"] ?? job.job_type ?? "full_time",
-    status:           job.is_published ? "Active" : "Paused",
+    job_type:         JOB_TYPE_LABELS[job.job_type as JobType] ?? job.job_type ?? '',
+    status:           job.is_published ? 'Active' : 'Paused',
     salary:           formatSalary(job.salary_min ?? undefined, job.salary_max ?? undefined),
-    required_skills:  [],
-    applications_count:0,
+    salary_min:       job.salary_min,
+    salary_max:       job.salary_max,
+    skills_required:  [],
+    applications_count: 0,
     responsibilities: [],
     requirements:     [],
     benefits:         [],
-    // match_percentage comes from the serializer (0–100); fall back to ranking_score * 100
     match_score:      score.match_percentage ?? Math.round(score.ranking_score * 100),
     match_breakdown: {
       similarity_score: score.similarity_score,
@@ -421,5 +466,13 @@ export function matchScoreToJob(score: JobMatchScore): JobPost {
       recommendation:   score.recommendation,
       confidence:       score.confidence,
     },
-  };
+  }
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Misc
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type JobsNotificationType = 'new_job_posted'
+export interface FeatureDisabledError { detail: string }
+export type ValidationError = Record<string, string[]>

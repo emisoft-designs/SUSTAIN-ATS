@@ -1,6 +1,8 @@
 // client/types/candidate.types.ts
 // Field names mirror the Django REST serializer output exactly.
 
+import { ApplicationStage } from "./applications.types"
+
 // ── Skill levels ──────────────────────────────────────────────────────────────
 export type SkillLevel = "beginner" | "intermediate" | "advanced" | "expert"
 
@@ -269,6 +271,7 @@ export interface DocumentUploadResponse {
 
 export interface CandidateFilters {
   search?: string
+  stage?: ApplicationStage
   skills?: string[]
   experience?: number
   job_id?: string
@@ -278,6 +281,7 @@ export interface CandidateFilters {
   page?: number
   page_size?: number
 }
+
 
 export interface VerificationFilters {
   status?: VerificationStatus

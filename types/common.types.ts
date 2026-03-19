@@ -1,6 +1,4 @@
 // ── Pagination & API ──────────────────────────────────────────────────────────
-
-import { ApplicationStage, ApplicationStatus } from "./applications.types"
 import { AuthUser } from "./auth.types"
 import { JobPost, JobPostSummary } from "./jobs.types"
 
@@ -28,40 +26,6 @@ export interface TableColumn<T> {
   render?: (row: T) => React.ReactNode
 }
 
-// ── Filters ───────────────────────────────────────────────────────────────────
-
-export interface JobFilters {
-  search?: string
-  job_type?: string | string[]
-  experience_level?: string | string[]
-  location?: string | string[]
-  department?: string | string[]
-  is_active?: boolean
-  is_published?: boolean
-  salary_min?: number
-  salary_max?: number
-  ordering?: string
-  page?: number
-  page_size?: number
-}
-
-export interface ApplicationFilters {
-  stage?: ApplicationStage
-  status?: ApplicationStatus
-  job_id?: string
-  ordering?: string
-  page?: number
-}
-
-export interface CandidateFilters {
-  search?: string
-  stage?: ApplicationStage
-  job_id?: string
-  min_score?: number
-  max_score?: number
-  ordering?: string
-  page?: number
-}
 
 // ─── System / Audit ───────────────────────────────────────────────────────────
 export interface AuditLog {

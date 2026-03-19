@@ -242,7 +242,7 @@ function AppDetailSheet({ appId, open, onClose }: AppDetailSheetProps) {
                 <div>
                   <h3 className="text-sm font-semibold text-foreground mb-3">Application Pipeline</h3>
                   <PipelineStepper currentStage={app.stage} />
-                  {app.stage === "rejected" && (
+                  {app.stage === "REJECTED" && (
                     <div className="mt-2 inline-flex items-center gap-1.5 text-xs text-red-600 bg-red-50 border border-red-200 rounded px-2.5 py-1">
                       <XCircle className="h-3.5 w-3.5" />
                       Application rejected

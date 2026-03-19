@@ -45,7 +45,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { authService } from "@/services/auth.service"
-import apiClient from "@/services/api-client"
+import apiClient from "@/lib/api-client"
 import { AUTH_CONTEXT as AuthContext, QUERY_KEYS, ROLE_ROUTES, STALE_TIMES } from "@/constants"
 import type { AuthResponse, AuthUser, RegisterCredentials } from "@/types/auth.types"
 

@@ -1,5 +1,5 @@
 // client/services/home.service.ts
-import apiClient from "./api-client"
+import apiClient from "../lib/api-client"
 
 // ─── Route map ────────────────────────────────────────────────────────────────
 // GET /api/v1/home/stats/   aggregated platform KPIs (cached 5 min)

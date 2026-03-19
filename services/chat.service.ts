@@ -1,5 +1,5 @@
 // client/services/chat.service.ts
-import apiClient from "./api-client"
+import apiClient from "../lib/api-client"
 import { ChatRoom, ChatMessage } from "@/types/chats.types"
 
 // ─── Route map ────────────────────────────────────────────────────────────────

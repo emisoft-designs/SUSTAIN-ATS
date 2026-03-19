@@ -1,5 +1,5 @@
 // client/services/matching.service.ts
-import apiClient from "./api-client"
+import apiClient from "../lib/api-client"
 import { JobMatchScore } from "@/types/matching.types"
 
 // ─── Route map ────────────────────────────────────────────────────────────────

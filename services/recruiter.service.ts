@@ -1,5 +1,5 @@
 // client/services/recruiter.service.ts
-import apiClient from "./api-client"
+import apiClient from "../lib/api-client"
 import { PaginatedResponse } from "@/types/common.types"
 import { Company, HiringTeam, HiringTeamMember, RecruiterProfile } from "@/types/recruiter.types"
 

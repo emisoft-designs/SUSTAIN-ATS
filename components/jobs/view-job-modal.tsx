@@ -2,7 +2,7 @@
 
 import {
   MapPin, Briefcase, Clock, DollarSign, Users, Calendar,
-  CheckCircle2, Sparkles, Edit, X, Tag, Loader2,
+  CheckCircle2, Sparkles, Edit, Tag, Loader2,
 } from 'lucide-react'
 import { formatDistanceToNow, format } from 'date-fns'
 import {
@@ -13,17 +13,30 @@ import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { MatchScoreBadge } from '@/components/jobs/match-score-badge'
 import { useGenerateJobSummary } from '@/hooks/use-jobs'
-import type { Job } from '@/types/jobs'
+import type { UIJobPost, DerivedJobStatus } from '@/types/jobs.types'
 import { cn } from '@/lib/utils'
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Types
+// ─────────────────────────────────────────────────────────────────────────────
+
+type UserRole = 'candidate' | 'recruiter' | 'admin' | 'interviewer' | 'board'
+
 interface ViewJobDialogProps {
-  job: Job | null
+  /** Pass null to keep the dialog mounted but hidden (controls unmount cycle) */
+  job: UIJobPost | null
   isOpen: boolean
   onClose: () => void
-  onQuickApply: (job: Job) => void
-  onEdit?: (job: Job) => void
-  userRole: string
+  /** Candidate only — called when "Apply" is clicked */
+  onQuickApply: (job: UIJobPost) => void
+  /** Recruiter / admin only — called when "Edit" is clicked */
+  onEdit?: (job: UIJobPost) => void
+  userRole: UserRole
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Helpers
+// ─────────────────────────────────────────────────────────────────────────────
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
   return (
@@ -34,23 +47,37 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
   )
 }
 
-const STATUS_STYLES: Record<string, string> = {
+const STATUS_STYLES: Record<DerivedJobStatus, string> = {
   Active: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950 dark:text-emerald-400 dark:border-emerald-800',
   Paused: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950 dark:text-amber-400 dark:border-amber-800',
   Closed: 'bg-red-50 text-red-700 border-red-200 dark:bg-red-950 dark:text-red-400 dark:border-red-800',
-  Draft: 'bg-muted text-muted-foreground border-border',
+  Draft:  'bg-muted text-muted-foreground border-border',
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Component
+// ─────────────────────────────────────────────────────────────────────────────
+
 export function ViewJobDialog({
-  job, isOpen, onClose, onQuickApply, onEdit, userRole,
+  job,
+  isOpen,
+  onClose,
+  onQuickApply,
+  onEdit,
+  userRole,
 }: ViewJobDialogProps) {
-  // Hook must be called unconditionally — before any early return
+  /**
+   * Hook must be called unconditionally — before any conditional return.
+   * We pass an empty string when job is null; the mutation won't fire
+   * unless explicitly called.
+   */
   const generateSummary = useGenerateJobSummary()
 
   if (!job) return null
 
   const isCandidate = userRole === 'candidate'
-  const isRecruiter = userRole === 'recruiter'
+  const isRecruiter = userRole === 'recruiter' || userRole === 'admin'
+  const canManage   = userRole === 'recruiter' || userRole === 'admin'
 
   const postedAgo = job.created_at
     ? formatDistanceToNow(new Date(job.created_at), { addSuffix: true })
@@ -64,16 +91,13 @@ export function ViewJobDialog({
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <DialogContent
         className={cn(
-          // Mobile: full-screen sheet from bottom
+          // Mobile: full-screen bottom sheet
           'fixed inset-x-0 bottom-0 top-auto translate-x-0 translate-y-0',
-          'rounded-t-2xl rounded-b-none',
-          'h-[92dvh]',
-          // Desktop: centered modal
+          'rounded-t-2xl rounded-b-none h-[92dvh]',
+          // Desktop: centred modal
           'sm:inset-auto sm:left-[50%] sm:top-[50%]',
           'sm:-translate-x-1/2 sm:-translate-y-1/2',
-          'sm:rounded-2xl',
-          'sm:max-w-[680px] sm:w-full sm:h-auto sm:max-h-[90dvh]',
-          // Shared
+          'sm:rounded-2xl sm:max-w-[680px] sm:w-full sm:h-auto sm:max-h-[90dvh]',
           'flex flex-col p-0 gap-0 overflow-hidden border-border shadow-2xl',
         )}
       >
@@ -85,31 +109,33 @@ export function ViewJobDialog({
         {/* Header */}
         <DialogHeader className="px-4 sm:px-6 pt-3 sm:pt-6 pb-4 border-b border-border bg-muted/30 flex-shrink-0">
           <div className="flex items-start gap-3 pr-6">
-            {/* Company icon — hidden on smallest screens to save space */}
             <div className="hidden xs:flex w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-card border border-border shadow-sm items-center justify-center flex-shrink-0">
               <Briefcase className="w-5 h-5 sm:w-6 sm:h-6 text-primary" />
             </div>
 
             <div className="flex-1 min-w-0">
-              {/* Title row */}
               <div className="flex items-start justify-between gap-2 flex-wrap">
                 <DialogTitle className="text-base sm:text-xl font-bold text-foreground leading-snug flex-1 min-w-0">
                   {job.title}
                 </DialogTitle>
                 <div className="flex items-center gap-1.5 flex-shrink-0">
+                  {/* Match score — candidate context only */}
                   {job.match_score != null && isCandidate && (
-                    <MatchScoreBadge score={job.match_score} breakdown={job.match_breakdown} size="md" />
+                    <MatchScoreBadge
+                      score={job.match_score}
+                      breakdown={job.match_breakdown}
+                      size="md"
+                    />
                   )}
                   <Badge
                     variant="outline"
-                    className={cn('text-xs whitespace-nowrap', STATUS_STYLES[job.status] ?? 'bg-muted')}
+                    className={cn('text-xs whitespace-nowrap', STATUS_STYLES[job.status])}
                   >
                     {job.status}
                   </Badge>
                 </div>
               </div>
 
-              {/* Department / company */}
               <DialogDescription className="text-primary font-medium mt-0.5 text-sm">
                 {job.department}
                 {job.company_name && (
@@ -117,28 +143,46 @@ export function ViewJobDialog({
                 )}
               </DialogDescription>
 
-              {/* Meta pills — wraps naturally on mobile */}
               <div className="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-xs text-muted-foreground">
-                <span className="flex items-center gap-1"><MapPin className="w-3 h-3 flex-shrink-0" />{job.location}</span>
-                <span className="flex items-center gap-1"><Briefcase className="w-3 h-3 flex-shrink-0" />{job.job_type}</span>
-                {job.salary && <span className="flex items-center gap-1"><DollarSign className="w-3 h-3 flex-shrink-0" />{job.salary}</span>}
-                <span className="flex items-center gap-1"><Clock className="w-3 h-3 flex-shrink-0" />{postedAgo}</span>
-                <span className="flex items-center gap-1"><Users className="w-3 h-3 flex-shrink-0" />{job.applicants} applicants</span>
+                {job.location && (
+                  <span className="flex items-center gap-1">
+                    <MapPin className="w-3 h-3 flex-shrink-0" />{job.location}
+                  </span>
+                )}
+                {job.job_type && (
+                  <span className="flex items-center gap-1">
+                    <Briefcase className="w-3 h-3 flex-shrink-0" />{job.job_type}
+                  </span>
+                )}
+                {job.salary && (
+                  <span className="flex items-center gap-1">
+                    <DollarSign className="w-3 h-3 flex-shrink-0" />{job.salary}
+                  </span>
+                )}
+                {postedAgo && (
+                  <span className="flex items-center gap-1">
+                    <Clock className="w-3 h-3 flex-shrink-0" />{postedAgo}
+                  </span>
+                )}
+                {/* Aggregate count — visible to all roles */}
+                <span className="flex items-center gap-1">
+                  <Users className="w-3 h-3 flex-shrink-0" />{job.applications_count} applicants
+                </span>
               </div>
             </div>
           </div>
         </DialogHeader>
 
-        {/* Scrollable body — native overflow scroll for momentum on iOS */}
-        <div className="flex-1 overflow-y-auto overscroll-contain -webkit-overflow-scrolling-touch">
+        {/* Scrollable body */}
+        <div className="flex-1 overflow-y-auto overscroll-contain">
           <div className="px-4 sm:px-6 py-5 space-y-6">
 
-            {/* Stats grid — 2 cols on mobile, 4 on sm+ */}
+            {/* Stats grid */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
               {[
                 { label: 'Salary',   value: job.salary || 'Not specified', icon: DollarSign },
-                { label: 'Type',     value: job.job_type,                  icon: Briefcase  },
-                { label: 'Posted',   value: postedAgo,                     icon: Clock      },
+                { label: 'Type',     value: job.job_type || '—',           icon: Briefcase  },
+                { label: 'Posted',   value: postedAgo || '—',              icon: Clock      },
                 { label: 'Deadline', value: deadlineFormatted || 'Open',   icon: Calendar   },
               ].map(({ label, value, icon: Icon }) => (
                 <div key={label} className="bg-muted/50 rounded-xl p-2.5 sm:p-3 border border-border">
@@ -153,14 +197,16 @@ export function ViewJobDialog({
               ))}
             </div>
 
-            {/* AI Summary */}
+            {/* AI Summary — show to everyone if present; generation only for staff */}
             {job.ai_summary ? (
               <div className="bg-primary/5 border border-primary/20 rounded-xl p-3 sm:p-4 flex gap-3">
                 <Sparkles className="w-4 h-4 text-primary mt-0.5 flex-shrink-0" />
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <span className="text-xs font-bold text-primary uppercase tracking-wider">AI Summary</span>
-                    {isRecruiter && (
+                    <span className="text-xs font-bold text-primary uppercase tracking-wider">
+                      AI Summary
+                    </span>
+                    {canManage && (
                       <Button
                         variant="ghost"
                         size="sm"
@@ -175,15 +221,15 @@ export function ViewJobDialog({
                       </Button>
                     )}
                   </div>
-                  <p className="text-xs sm:text-sm text-foreground leading-relaxed">{job.ai_summary}</p>
+                  <p className="text-xs sm:text-sm text-foreground leading-relaxed">
+                    {job.ai_summary}
+                  </p>
                 </div>
               </div>
-            ) : isRecruiter && (
+            ) : canManage && (
               <div className="bg-muted/50 border border-dashed border-border rounded-xl p-3 sm:p-4 flex items-center gap-3">
                 <Sparkles className="w-4 h-4 text-muted-foreground flex-shrink-0" />
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs text-muted-foreground">No AI summary yet.</p>
-                </div>
+                <p className="text-xs text-muted-foreground flex-1 min-w-0">No AI summary yet.</p>
                 <Button
                   variant="outline"
                   size="sm"
@@ -201,12 +247,14 @@ export function ViewJobDialog({
             <Separator />
 
             {/* Description */}
-            <div>
-              <SectionTitle>Job Description</SectionTitle>
-              <p className="text-xs sm:text-sm text-muted-foreground leading-7 whitespace-pre-wrap">
-                {job.description}
-              </p>
-            </div>
+            {job.description && (
+              <div>
+                <SectionTitle>Job Description</SectionTitle>
+                <p className="text-xs sm:text-sm text-muted-foreground leading-7 whitespace-pre-wrap">
+                  {job.description}
+                </p>
+              </div>
+            )}
 
             {/* Requirements */}
             {job.requirements && job.requirements.length > 0 && (
@@ -255,72 +303,40 @@ export function ViewJobDialog({
               </div>
             )}
 
-            {/* Keywords */}
-            {job.keywords && job.keywords.length > 0 && (
-              <div>
-                <SectionTitle>Keywords</SectionTitle>
-                <div className="flex flex-wrap gap-1.5">
-                  {job.keywords.map((kw: any) => (
-                    <span
-                      key={kw.id ?? kw}
-                      className="text-xs px-2 py-0.5 bg-muted text-muted-foreground rounded-full flex items-center gap-1"
-                    >
-                      <Tag className="w-2.5 h-2.5 flex-shrink-0" />{kw.word ?? kw}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Bottom padding so last item clears the sticky footer */}
             <div className="h-2" />
           </div>
         </div>
 
-        {/* Footer — sticky at bottom */}
+        {/* Footer */}
         <DialogFooter
           className={cn(
-            'px-6 sm:px-8 py-4 sm:py-6 border-t border-border bg-muted/30 flex items-center justify-between',
-            'flex flex-row items-center justify-between gap-2',
-            // Safe area padding for iOS home indicator
+            'px-6 sm:px-8 py-4 sm:py-6 border-t border-border bg-muted/30',
+            'flex flex-row items-center justify-end gap-2',
             'pb-[max(0.75rem,env(safe-area-inset-bottom))]',
           )}
         >
-          {/* <Button
-            variant="ghost"
-            size="sm"
-            onClick={onClose}
-            className="text-muted-foreground gap-1.5"
-          >
-            <X className="w-4 h-4" />
-            <span className="hidden md:inline">Close</span>
-          </Button> */}
+          {canManage && onEdit && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              onClick={() => { onClose(); onEdit(job) }}
+            >
+              <Edit className="w-4 h-4" />
+              <span className="md:inline">Edit Job</span>
+            </Button>
+          )}
 
-          <div className="flex items-center gap-2">
-            {isRecruiter && onEdit && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="gap-1.5"
-                onClick={() => { onClose(); onEdit(job) }}
-              >
-                <Edit className="w-4 h-4" />
-                <span className=" md:inline">Edit Job</span>
-              </Button>
-            )}
-
-            {isCandidate && job.status === 'Active' && (
-              <Button
-                size="sm"
-                className="shadow-md gap-1.5"
-                onClick={() => { onClose(); onQuickApply(job) }}
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                Apply
-                <span className="hidden md:inline"> for this Role</span>
-              </Button>
-            )}
-          </div>
+          {isCandidate && job.status === 'Active' && (
+            <Button
+              size="sm"
+              className="shadow-md gap-1.5"
+              onClick={() => { onClose(); onQuickApply(job) }}
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              Apply<span className="hidden md:inline"> for this Role</span>
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

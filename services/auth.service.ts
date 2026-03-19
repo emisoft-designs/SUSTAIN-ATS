@@ -11,7 +11,7 @@ import {
     UserPreference,
     UserPreferenceUpdatePayload,
 } from "@/types"
-import apiClient from "./api-client"
+import apiClient from "../lib/api-client"
 import { AUTH_TOKEN_KEY, REFRESH_TOKEN_KEY, USER_KEY } from "@/constants"
 import { PaginatedResponse } from "@/types/common.types"
 

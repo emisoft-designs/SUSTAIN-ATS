@@ -31,7 +31,7 @@ export interface Application {
   candidate_name?: string   // Computed: candidate.get_full_name()
   job: string               // JobPost UUID
   job_title?: string        // Computed: job.title
-  stage: ApplicationStage
+  stage: ApplicationStage | string
   status: ApplicationStatus
   match_score: number
   interview_score: number
@@ -57,6 +57,7 @@ export interface ApplicationFilters {
   ordering?: string
   page?: number
 }
+
 
 export interface StageAdvancePayload {
   next_stage: ApplicationStage
