@@ -1,27 +1,32 @@
-// app/layout.tsx
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
-import { Toaster } from "sonner";
-import { QueryProvider } from "@/providers/query-provider";
-import { ThemeProvider } from "@/providers/theme-provider";
-import { AuthProvider } from '@/providers/auth-provider'
-import { TooltipProvider } from "@/components/ui/tooltip"
+import { Inter } from "next/font/google";
 import "@/styles/globals.css";
+import FloatingChat from "@/components/shared/floating-chat";
+import { ThemeProvider } from "@/providers/theme-provider";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { QueryProvider } from "@/providers/query-provider";
+import { AuthProvider } from "@/providers/auth-provider";
+import { Toaster } from "@/components/ui/sonner";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const inter = Inter({
   subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
+  display: "swap",
+  variable: "--font-inter",
 });
 
 export const metadata: Metadata = {
-  title: "SUSTAIN ATS — Scaling Up STEM Talent from Africa to Europe",
+  title: "Seefar SUSTAIN | Empowering Sustainable Impact",
   description:
-    "An EU-funded initiative by Seefar Foundation connecting Nigerian STEM professionals with sustainable career opportunities in Germany and Ireland.",
+    "Seefar SUSTAIN is a platform focused on sustainable development, innovation, and impactful solutions that drive long-term social and economic change.",
+  keywords: [
+    "Seefar",
+    "SUSTAIN",
+    "sustainability",
+    "impact",
+    "development",
+    "innovation",
+    "social change",
+  ],
 };
 
 export default function RootLayout({
@@ -30,15 +35,18 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
-      >
+    <html
+      lang="en"
+      suppressHydrationWarning
+      className={`${inter.variable} antialiased`}
+    >
+      <body className="min-h-full flex flex-col">
         <ThemeProvider>
           <TooltipProvider>
             <QueryProvider>
               <AuthProvider>
                 {children}
+                <FloatingChat />
                 <Toaster richColors position="top-right" />
               </AuthProvider>
             </QueryProvider>

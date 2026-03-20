@@ -2,11 +2,10 @@
 
 import { useRef, useEffect } from 'react'
 import { useAnimation } from 'framer-motion'
-import type { AnimationControls } from 'framer-motion'
 
 export function useInViewAnimate(threshold = 0.15): {
   ref: React.RefObject<HTMLElement | null>
-  controls: AnimationControls
+  controls: ReturnType<typeof useAnimation>
 } {
   const ref = useRef<HTMLElement | null>(null)
   const controls = useAnimation()

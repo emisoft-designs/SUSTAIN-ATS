@@ -5,16 +5,7 @@ import { Button } from "@/components/ui/button";
 import { motion } from "framer-motion";
 import { ArrowRight, Shield, CheckCircle } from "lucide-react";
 import { useInViewAnimate, usePlatformStats } from "@/hooks";
-
-const containerVariants = {
-  hidden: {},
-  visible: { transition: { staggerChildren: 0.12 } },
-};
-
-const itemVariants = {
-  hidden:   { opacity: 0, y: 24 },
-  visible:  { opacity: 1, y: 0, transition: { duration: 0.5, ease: [0.25, 0.46, 0.45, 0.94] } },
-};
+import { containerVariants12, heroItemVariants } from "@/lib/motion-variants";
 
 export default function HeroSection() {
   const { ref, controls } = useInViewAnimate();
@@ -25,29 +16,19 @@ export default function HeroSection() {
       ref={ref}
       className="relative pt-24 sm:pt-32 pb-20 sm:pb-28 text-center px-4 sm:px-6 lg:px-8 overflow-hidden"
     >
-      {/* Background blobs — clipped by overflow-hidden on the section */}
-      <div
-        aria-hidden
-        className="absolute top-16 left-1/4 w-64 sm:w-96 h-64 sm:h-96 bg-sustain-primary/10 rounded-full blur-3xl animate-pulse -z-10 pointer-events-none"
-      />
-      <div
-        aria-hidden
-        className="absolute bottom-10 right-1/4 w-72 sm:w-[500px] h-72 sm:h-[500px] bg-sustain-secondary/10 rounded-full blur-3xl animate-pulse -z-10 pointer-events-none"
-        style={{ animationDelay: "1s" }}
-      />
-      <div
-        aria-hidden
-        className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-64 sm:w-[600px] h-64 sm:h-[600px] bg-sustain-accent/5 rounded-full blur-3xl -z-10 pointer-events-none"
-      />
+      {/* Background blobs */}
+      <div aria-hidden className="absolute top-16 left-1/4 w-64 sm:w-96 h-64 sm:h-96 bg-sustain-primary/10 rounded-full blur-3xl animate-pulse -z-10 pointer-events-none" />
+      <div aria-hidden className="absolute bottom-10 right-1/4 w-72 sm:w-[500px] h-72 sm:h-[500px] bg-sustain-secondary/10 rounded-full blur-3xl animate-pulse -z-10 pointer-events-none" style={{ animationDelay: "1s" }} />
+      <div aria-hidden className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-64 sm:w-[600px] h-64 sm:h-[600px] bg-sustain-accent/5 rounded-full blur-3xl -z-10 pointer-events-none" />
 
       <motion.div
         className="max-w-5xl mx-auto"
         initial="hidden"
         animate={controls}
-        variants={containerVariants}
+        variants={containerVariants12}
       >
         {/* EU Badge */}
-        <motion.div variants={itemVariants} className="flex justify-center mb-6">
+        <motion.div variants={heroItemVariants} className="flex justify-center mb-6">
           <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-sustain-primary/10 border border-sustain-primary/20">
             <Shield className="w-4 h-4 text-sustain-primary flex-shrink-0" />
             <span className="text-sm text-sustain-primary font-medium">EU-Funded Initiative</span>
@@ -56,7 +37,7 @@ export default function HeroSection() {
 
         {/* Headline */}
         <motion.h1
-          variants={itemVariants}
+          variants={heroItemVariants}
           className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-serif font-bold mb-6 text-foreground text-balance leading-tight"
         >
           Scaling Up STEM Talent
@@ -67,7 +48,7 @@ export default function HeroSection() {
 
         {/* Subheading */}
         <motion.p
-          variants={itemVariants}
+          variants={heroItemVariants}
           className="text-base sm:text-lg text-muted-foreground mb-8 max-w-2xl mx-auto leading-relaxed"
         >
           A pioneering EU-funded initiative connecting Nigerian STEM professionals
@@ -76,7 +57,7 @@ export default function HeroSection() {
 
         {/* Mini stats bar */}
         <motion.div
-          variants={itemVariants}
+          variants={heroItemVariants}
           className="grid grid-cols-3 gap-2 sm:gap-4 max-w-sm sm:max-w-2xl mx-auto mb-10 sm:mb-12"
         >
           <div className="text-center py-2">
@@ -103,7 +84,7 @@ export default function HeroSection() {
 
         {/* CTAs */}
         <motion.div
-          variants={itemVariants}
+          variants={heroItemVariants}
           className="flex flex-col sm:flex-row gap-3 sm:gap-4 justify-center items-center"
         >
           <Link href="/sign-up" className="w-full sm:w-auto">
@@ -120,7 +101,7 @@ export default function HeroSection() {
 
         {/* Trust indicators */}
         <motion.div
-          variants={itemVariants}
+          variants={heroItemVariants}
           className="mt-10 sm:mt-12 flex flex-wrap items-center justify-center gap-4 sm:gap-6 text-sm text-muted-foreground"
         >
           {[

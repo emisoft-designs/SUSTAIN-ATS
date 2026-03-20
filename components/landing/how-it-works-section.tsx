@@ -3,23 +3,15 @@
 import { motion } from "framer-motion";
 import { useInViewAnimate } from "@/hooks";
 import { Users, CheckCircle, GraduationCap, Briefcase, Globe } from "lucide-react";
+import { containerVariants, cardVariants } from "@/lib/motion-variants";
 
 const steps = [
-  { step: 1, title: "Register", desc: "Submit your online application and express interest", icon: Users,         detail: "Self-register and meet minimum criteria for STEM professionals aged 18–34" },
-  { step: 2, title: "Screen",   desc: "Automated screening & document verification",         icon: CheckCircle,   detail: "Qualifications, CVs, and employment history authentication" },
-  { step: 3, title: "Train",    desc: "Pre-departure training & cultural orientation",        icon: GraduationCap, detail: "Soft skills, language assessment, and Seefar Academy LMS modules" },
-  { step: 4, title: "Match",    desc: "Employer matching via Talent Management Agencies",    icon: Briefcase,     detail: "Connect with STEM employers in Germany and Ireland" },
-  { step: 5, title: "Deploy",   desc: "Placement with ongoing integration support",          icon: Globe,         detail: "1+ year employment contracts with continuous mentorship" },
+  { step: 1, title: "Register", desc: "Submit your online application and express interest",       icon: Users,         detail: "Self-register and meet minimum criteria for STEM professionals aged 18–34" },
+  { step: 2, title: "Screen",   desc: "Automated screening & document verification",               icon: CheckCircle,   detail: "Qualifications, CVs, and employment history authentication" },
+  { step: 3, title: "Train",    desc: "Pre-departure training & cultural orientation",              icon: GraduationCap, detail: "Soft skills, language assessment, and Seefar Academy LMS modules" },
+  { step: 4, title: "Match",    desc: "Employer matching via Talent Management Agencies",          icon: Briefcase,     detail: "Connect with STEM employers in Germany and Ireland" },
+  { step: 5, title: "Deploy",   desc: "Placement with ongoing integration support",                icon: Globe,         detail: "1+ year employment contracts with continuous mentorship" },
 ];
-
-const containerVariants = {
-  hidden: {},
-  visible: { transition: { staggerChildren: 0.1 } },
-};
-const cardVariants = {
-  hidden:  { opacity: 0, y: 28 },
-  visible: { opacity: 1, y: 0, transition: { duration: 0.5, ease: "easeOut" } },
-};
 
 export default function HowItWorksSection() {
   const { ref, controls } = useInViewAnimate();
@@ -46,7 +38,7 @@ export default function HowItWorksSection() {
           </p>
         </motion.div>
 
-        {/* Steps grid — mobile: 1 col, sm: 2 col, md: 3 col, lg: 5 col */}
+        {/* Steps grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 sm:gap-5 mb-12 sm:mb-16">
           {steps.map((item, i) => (
             <motion.div

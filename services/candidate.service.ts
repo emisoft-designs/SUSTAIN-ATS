@@ -1,5 +1,5 @@
 // client/services/candidate.service.ts
-import apiClient from "../lib/api-client"
+import apiClient from "@/lib/api-client"
 import { PaginatedResponse } from "@/types/common.types"
 import {
     CandidateProfile,

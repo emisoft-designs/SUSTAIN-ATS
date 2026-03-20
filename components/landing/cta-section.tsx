@@ -2,18 +2,10 @@
 
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Download } from "lucide-react";
 import { motion } from "framer-motion";
 import { useInViewAnimate, usePlatformStats } from "@/hooks";
-
-const containerVariants = {
-  hidden: {},
-  visible: { transition: { staggerChildren: 0.12 } },
-};
-const itemVariants = {
-  hidden:  { opacity: 0, y: 20 },
-  visible: { opacity: 1, y: 0, transition: { duration: 0.5, ease: "easeOut" } },
-};
+import { containerVariants12, itemVariants } from "@/lib/motion-variants";
 
 export default function CTASection() {
   const { ref, controls } = useInViewAnimate();
@@ -32,13 +24,16 @@ export default function CTASection() {
       <div
         aria-hidden
         className="absolute inset-0 opacity-10 pointer-events-none"
-        style={{ backgroundImage: "radial-gradient(circle, white 1px, transparent 1px)", backgroundSize: "32px 32px" }}
+        style={{
+          backgroundImage: "radial-gradient(circle, white 1px, transparent 1px)",
+          backgroundSize: "32px 32px",
+        }}
       />
 
       <motion.div
         initial="hidden"
         animate={controls}
-        variants={containerVariants}
+        variants={containerVariants12}
         className="relative z-10 max-w-3xl mx-auto text-center"
       >
         <motion.h2
@@ -64,21 +59,32 @@ export default function CTASection() {
           variants={itemVariants}
           className="flex flex-col sm:flex-row gap-3 sm:gap-4 justify-center items-center"
         >
+          {/* Primary CTA */}
           <Link href="/sign-up" className="w-full sm:w-auto">
             <Button
               size="lg"
-              className="w-full sm:w-auto bg-white text-foreground hover:bg-white/90 shadow-2xl gap-2"
+              className="w-full sm:w-auto bg-background text-foreground hover:bg-foreground/90 hover:text-background shadow-2xl gap-2"
             >
               Apply Now <ArrowRight className="w-5 h-5" />
             </Button>
           </Link>
-          <Button
-            size="lg"
-            variant="outline"
-            className="w-full sm:w-auto border-2 border-white text-white hover:bg-white/10"
+
+          {/* Secondary CTA — wrapped in <a> so it navigates / triggers download correctly */}
+          <a
+            href="/downloads/sustain-info-pack.pdf"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full sm:w-auto"
           >
-            Download Info Pack
-          </Button>
+            <Button
+              size="lg"
+              variant="outline"
+              className="w-full sm:w-auto border-2 border-white text-white hover:bg-white/10 gap-2"
+            >
+              <Download className="w-4 h-4" />
+              Download Info Pack
+            </Button>
+          </a>
         </motion.div>
 
         <motion.p

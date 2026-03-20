@@ -11,9 +11,9 @@ import {
     UserPreference,
     UserPreferenceUpdatePayload,
 } from "@/types"
-import apiClient from "../lib/api-client"
+import apiClient from "@/lib/api-client"
 import { AUTH_TOKEN_KEY, REFRESH_TOKEN_KEY, USER_KEY } from "@/constants"
-import { PaginatedResponse } from "@/types/common.types"
+import { PaginatedResponse } from "@/types"
 
 // ─── Route map ────────────────────────────────────────────────────────────────
 // POST   /api/v1/accounts/auth/register/

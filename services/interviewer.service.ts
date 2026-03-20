@@ -1,7 +1,7 @@
 // client/services/interviewer.service.ts
 // Covers the full interviews domain: processes, live sessions, written assessments,
 // and interviewer profiles.
-import apiClient from "../lib/api-client"
+import apiClient from "@/lib/api-client"
 import { PaginatedResponse } from "@/types/common.types"
 import {
     InterviewProcess,

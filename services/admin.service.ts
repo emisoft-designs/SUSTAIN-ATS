@@ -1,5 +1,5 @@
 // client/services/admin.service.ts
-import apiClient from "../lib/api-client"
+import apiClient from "@/lib/api-client"
 import { PaginatedResponse } from "@/types/common.types"
 import { AuthUser } from "@/types/auth.types"
 import { JobPost } from "@/types/jobs.types"

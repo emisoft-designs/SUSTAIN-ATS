@@ -5,9 +5,9 @@ import { MapPin, Users, GraduationCap, Briefcase, ArrowRight } from "lucide-reac
 import { motion } from "framer-motion";
 import { useInViewAnimate } from "@/hooks";
 import { Button } from "@/components/ui/button";
-import Link from "next/link";
+import Link from "next/link"; 
+import { containerVariants, itemVariants } from "@/lib/motion-variants";
 
-// Explicit icon-colour map — avoids dynamic class purging
 const ICON_STYLES = {
   "text-sustain-primary":   "text-sustain-primary",
   "text-sustain-secondary": "text-sustain-secondary",
@@ -15,20 +15,11 @@ const ICON_STYLES = {
 } as const;
 
 const criteria = [
-  { icon: MapPin,       title: "Residency",   requirement: "Must be a current resident of Nigeria",                              color: "text-sustain-primary"   as const },
-  { icon: Users,        title: "Age Range",   requirement: "Between 18 and 34 years old",                                        color: "text-sustain-secondary" as const },
-  { icon: GraduationCap,title: "Education",   requirement: "Holds a STEM degree or equivalent qualification",                   color: "text-sustain-accent"    as const },
-  { icon: Briefcase,    title: "Experience",  requirement: "Minimum 2 years of relevant work experience in a STEM field",       color: "text-sustain-primary"   as const },
+  { icon: MapPin,        title: "Residency",  requirement: "Must be a current resident of Nigeria",                            color: "text-sustain-primary"   as const },
+  { icon: Users,         title: "Age Range",  requirement: "Between 18 and 34 years old",                                      color: "text-sustain-secondary" as const },
+  { icon: GraduationCap, title: "Education",  requirement: "Holds a STEM degree or equivalent qualification",                 color: "text-sustain-accent"    as const },
+  { icon: Briefcase,     title: "Experience", requirement: "Minimum 2 years of relevant work experience in a STEM field",     color: "text-sustain-primary"   as const },
 ];
-
-const containerVariants = {
-  hidden: {},
-  visible: { transition: { staggerChildren: 0.1 } },
-};
-const itemVariants = {
-  hidden:  { opacity: 0, y: 24 },
-  visible: { opacity: 1, y: 0, transition: { duration: 0.45, ease: "easeOut" } },
-};
 
 export default function EligibilitySection() {
   const { ref, controls } = useInViewAnimate();

@@ -10,11 +10,14 @@ import {
   LucideIcon,
 } from "lucide-react"
 
-import type { AuthContextValue, UserRole }   from "@/types/auth.types"
-import type { ApplicationFilters }           from "@/types/applications.types"
-import type { CandidateFilters }             from "@/types/candidate.types"
-import type { InterviewFilters }             from "@/types/interview.types"
-import type { JobFilters }                   from "@/types/jobs.types"
+import type { 
+    AuthContextValue, 
+    UserRole, 
+    ApplicationFilters, 
+    CandidateFilters, 
+    InterviewFilters, 
+    JobFilters 
+} from "@/types"
 
 export type SidebarItem = {
   href: string

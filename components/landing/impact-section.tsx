@@ -4,8 +4,8 @@ import { motion } from "framer-motion";
 import { TrendingUp, CheckCircle, Shield, Briefcase, Users, MapPin, Globe } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { usePlatformStats, useInViewAnimate } from "@/hooks";
+import { containerVariants, itemVariants } from "@/lib/motion-variants";
 
-// Explicit class maps — avoids Tailwind purging dynamic string interpolations
 const TRIPLE_STYLES = {
   "sustain-primary":   { bg: "bg-sustain-primary/20",   text: "text-sustain-primary"   },
   "sustain-secondary": { bg: "bg-sustain-secondary/20", text: "text-sustain-secondary" },
@@ -34,15 +34,6 @@ const tripleWin = [
     color: "sustain-accent" as TripleColorKey,
   },
 ];
-
-const containerVariants = {
-  hidden: {},
-  visible: { transition: { staggerChildren: 0.1 } },
-};
-const itemVariants = {
-  hidden:  { opacity: 0, y: 24 },
-  visible: { opacity: 1, y: 0, transition: { duration: 0.5, ease: "easeOut" } },
-};
 
 export default function ImpactSection() {
   const { ref, controls } = useInViewAnimate();
@@ -88,7 +79,7 @@ export default function ImpactSection() {
         {/* Header */}
         <motion.div variants={itemVariants} className="text-center mb-12 sm:mb-16">
           <h2 className="text-3xl sm:text-4xl lg:text-5xl font-serif font-bold text-foreground mb-4 text-balance">
-            Impact & Reach
+            Impact &amp; Reach
           </h2>
           <p className="text-base sm:text-lg text-muted-foreground max-w-2xl mx-auto">
             Creating mutual benefits across continents

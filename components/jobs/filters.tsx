@@ -13,29 +13,13 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
 import { Search, Filter, MapPin, Briefcase, Building2, X, ArrowUpDown } from 'lucide-react'
-import type { UIJobPost } from '@/types/jobs.types'
+import type { FiltersState, UIJobPost } from '@/types/jobs.types'
 import { cn } from '@/lib/utils'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────────────────────────────────────
 
-export interface FiltersState {
-  searchTerm:       string
-  setSearchTerm:    (v: string) => void
-  statusFilter:     string[]
-  setStatusFilter:  React.Dispatch<React.SetStateAction<string[]>>
-  locationFilter:   string[]
-  setLocationFilter: React.Dispatch<React.SetStateAction<string[]>>
-  typeFilter:       string[]
-  setTypeFilter:    React.Dispatch<React.SetStateAction<string[]>>
-  departmentFilter: string[]
-  setDepartmentFilter: React.Dispatch<React.SetStateAction<string[]>>
-  ordering:         string
-  setOrdering:      (v: string) => void
-  clearFilters:     () => void
-  hasActiveFilters: boolean
-}
 
 interface JobsFiltersProps {
   filters: FiltersState

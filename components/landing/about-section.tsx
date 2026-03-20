@@ -6,6 +6,7 @@ import { ArrowRight, Briefcase, CheckCircle, Globe, GraduationCap, Heart, Shield
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
+import { containerVariants12, itemVariants } from "@/lib/motion-variants";
 
 // Explicit class maps — dynamic string interpolation is not safe with Tailwind's class scanner
 const FEATURE_STYLES = {
@@ -17,10 +18,10 @@ const FEATURE_STYLES = {
 type ColorKey = keyof typeof FEATURE_STYLES;
 
 const features = [
-  { icon: Globe,        title: "Global Reach",       desc: "Nigeria, Germany, Ireland & expanding across EU Talent Partnership countries",        color: "sustain-primary"   as ColorKey },
-  { icon: GraduationCap,title: "Training Excellence",desc: "Comprehensive pre-departure training via Seefar Academy LMS platform",               color: "sustain-secondary" as ColorKey },
-  { icon: Briefcase,    title: "Career Matching",    desc: "Talent Management Agencies facilitate employer matching in EU",                       color: "sustain-accent"    as ColorKey },
-  { icon: Shield,       title: "Legal & Ethical",    desc: "100% legal migration pathways with 1+ year employment contracts",                     color: "sustain-primary"   as ColorKey },
+  { icon: Globe,         title: "Global Reach",        desc: "Nigeria, Germany, Ireland & expanding across EU Talent Partnership countries",   color: "sustain-primary"   as ColorKey },
+  { icon: GraduationCap, title: "Training Excellence", desc: "Comprehensive pre-departure training via Seefar Academy LMS platform",           color: "sustain-secondary" as ColorKey },
+  { icon: Briefcase,     title: "Career Matching",     desc: "Talent Management Agencies facilitate employer matching in EU",                   color: "sustain-accent"    as ColorKey },
+  { icon: Shield,        title: "Legal & Ethical",     desc: "100% legal migration pathways with 1+ year employment contracts",                 color: "sustain-primary"   as ColorKey },
 ];
 
 const STAT_STYLES = {
@@ -30,20 +31,11 @@ const STAT_STYLES = {
 } as const;
 
 const seefar_stats = [
-  { value: "35+",  label: "Countries Served",       color: "sustain-primary"   as ColorKey },
-  { value: "100+", label: "Projects Delivered",     color: "sustain-secondary" as ColorKey },
-  { value: "25+",  label: "Nationalities in Team",  color: "sustain-accent"    as ColorKey },
-  { value: "10+",  label: "Years Experience",       color: "sustain-primary"   as ColorKey },
+  { value: "35+",  label: "Countries Served",      color: "sustain-primary"   as ColorKey },
+  { value: "100+", label: "Projects Delivered",    color: "sustain-secondary" as ColorKey },
+  { value: "25+",  label: "Nationalities in Team", color: "sustain-accent"    as ColorKey },
+  { value: "10+",  label: "Years Experience",      color: "sustain-primary"   as ColorKey },
 ];
-
-const containerVariants = {
-  hidden: {},
-  visible: { transition: { staggerChildren: 0.1 } },
-};
-const itemVariants = {
-  hidden:  { opacity: 0, y: 20 },
-  visible: { opacity: 1, y: 0, transition: { duration: 0.5, ease: "easeOut" } },
-};
 
 export default function AboutSection() {
   const { ref, controls } = useInViewAnimate();
@@ -57,7 +49,7 @@ export default function AboutSection() {
       <motion.div
         initial="hidden"
         animate={controls}
-        variants={containerVariants}
+        variants={containerVariants12}
         className="max-w-7xl mx-auto"
       >
         {/* Header */}

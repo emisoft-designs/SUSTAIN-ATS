@@ -3,12 +3,13 @@
 import { motion } from "framer-motion";
 import { useInViewAnimate } from "@/hooks/use-in-view-animate";
 import { usePlatformStats } from "@/hooks";
+import { statCardVariants } from "@/lib/motion-variants";
 
 const statCards = [
-  { label: "Placements",     color: "text-sustain-primary",   valueKey: "applications" as const, suffix: "+" },
-  { label: "Target Year",    color: "text-sustain-secondary", value: "2027" },
-  { label: "Countries",      color: "text-sustain-accent",    value: "3" },
-  { label: "Legal Migration",color: "text-sustain-primary",   value: "100%" },
+  { label: "Placements",      color: "text-sustain-primary",   valueKey: "applications" as const, suffix: "+" },
+  { label: "Target Year",     color: "text-sustain-secondary", value: "2027" },
+  { label: "Countries",       color: "text-sustain-accent",    value: "3" },
+  { label: "Legal Migration", color: "text-sustain-primary",   value: "100%" },
 ];
 
 export default function StatsSection() {
@@ -31,12 +32,8 @@ export default function StatsSection() {
               initial="hidden"
               animate={controls}
               transition={{ duration: 0.5, delay: i * 0.12 }}
-              variants={{
-                hidden:   { opacity: 0, y: 24, scale: 0.97 },
-                visible:  { opacity: 1, y: 0,  scale: 1    },
-              }}
-              className="bg-card rounded-xl p-6 sm:p-8 border border-border shadow-sm text-center
-                         hover:shadow-md hover:border-sustain-primary/30 transition-all duration-300"
+              variants={statCardVariants}
+              className="bg-card rounded-xl p-6 sm:p-8 border border-border shadow-sm text-center hover:shadow-md hover:border-sustain-primary/30 transition-all duration-300"
               role="region"
               aria-label={item.label}
             >

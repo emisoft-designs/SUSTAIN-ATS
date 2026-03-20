@@ -1,5 +1,5 @@
 // client/services/jobs.service.ts
-import apiClient from "../lib/api-client"
+import apiClient from "@/lib/api-client"
 import { PaginatedResponse } from "@/types/common.types"
 import { JobPost, JobFilters } from "@/types/jobs.types"
 import { JobMatchScore } from "@/types/matching.types"
