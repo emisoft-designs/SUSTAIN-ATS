@@ -1,3 +1,5 @@
+// client/components/shared/floating-chat.tsx
+
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
