@@ -1,3 +1,5 @@
+// client/types/chats.types.ts
+
 // ── Chat ──────────────────────────────────────────────────────────────────────
 
 export interface ChatRoom {

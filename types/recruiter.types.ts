@@ -1,3 +1,5 @@
+// client/types/recruiter.types.ts
+
 // ── Recruiter ─────────────────────────────────────────────────────────────────
 
 export interface Company {

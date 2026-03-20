@@ -1,17 +1,32 @@
+// client/types/applications.types.ts
+
 // ── Applications ──────────────────────────────────────────────────────────────
 
 import type { VerificationStatus } from "@/types/candidate.types"
 
+// export type ApplicationStage =
+//   | "APPLIED"
+//   | "SCREENING"
+//   | "BACKGROUND"
+//   | "ASSESSMENT"
+//   | "VIDEO_INTRO"
+//   | "INTERVIEW"
+//   | "OFFER"
+//   | "HIRED"
+//   | "REJECTED";
+
+
+  // REPLACE the ApplicationStage type:
 export type ApplicationStage =
-  | "APPLIED"
-  | "SCREENING"
-  | "BACKGROUND"
-  | "ASSESSMENT"
-  | "VIDEO_INTRO"
-  | "INTERVIEW"
-  | "OFFER"
-  | "HIRED"
-  | "REJECTED";
+  | 'applied'
+  | 'screening'
+  | 'background'
+  | 'assessment'
+  | 'video_intro'
+  | 'interview'
+  | 'offer'
+  | 'hired'
+  | 'rejected'
 
 export type ApplicationStatus = 'active' | 'withdrawn' | 'rejected' | 'accepted' | 'on_hold'
 

@@ -1,3 +1,5 @@
+// client/types/common.types.ts
+
 // ── Pagination & API ──────────────────────────────────────────────────────────
 import { AuthUser } from "./auth.types"
 import { JobPost, JobPostSummary } from "./jobs.types"
