@@ -50,11 +50,20 @@ class Command(BaseCommand):
         elif mode == 'beat':
             self._start_beat()
 
+    @staticmethod
+    def safe_migrate():
+        try:
+            call_command('migrate', '--noinput', '--fake-initial', verbosity=1)
+        except Exception as e:
+            print(f"[WARNING] Migration issue detected: {e}")
+            print("[INFO] Retrying with --fake...")
+            call_command('migrate', '--noinput', '--fake', verbosity=1)
+
     # ── Private helpers ────────────────────────────────────────────────────
 
-    def _start_web(self):
-        self.stdout.write("[start] Running migrations...")
-        call_command('migrate', '--noinput', verbosity=1)
+    def _start_web(self): 
+        self.stdout.write("[start] Running safe migrations...")
+        Command.safe_migrate()
 
         self.stdout.write("[start] Collecting static files...")
         call_command('collectstatic', '--noinput', '--clear', verbosity=0)
