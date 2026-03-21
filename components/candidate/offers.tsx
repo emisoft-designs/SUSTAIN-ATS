@@ -163,12 +163,12 @@ function OfferDetailsDialog({ app, open, onClose }: { app: Application | null; o
 
   return (
     <Dialog open={open} onOpenChange={v => !v && onClose()}>
-      <DialogContent className="sm:max-w-lg p-0">
-        <DialogHeader className="px-6 pt-6 pb-4 border-b">
+      <DialogContent className="sm:max-w-lg p-0 max-h-[90vh] flex flex-col">
+        <DialogHeader className="px-6 pt-6 pb-4 border-b shrink-0">
           <DialogTitle>{(app as any).job_title ?? 'Offer Details'}</DialogTitle>
           <DialogDescription>{(app as any).job_company} · {(app as any).job_location}</DialogDescription>
         </DialogHeader>
-        <div className="px-6 py-5 space-y-4">
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
           <div className="grid grid-cols-2 gap-3 bg-muted/50 p-4 rounded-xl">
             {[
               { label: 'Stage',    value: app.stage },
@@ -191,7 +191,7 @@ function OfferDetailsDialog({ app, open, onClose }: { app: Application | null; o
             </div>
           )}
         </div>
-        <div className="px-6 pb-5 border-t pt-4 flex gap-2">
+        <div className="px-6 pb-5 border-t pt-4 flex gap-2 shrink-0">
           <DialogClose asChild>
             <Button variant="outline" className="flex-1">Close</Button>
           </DialogClose>

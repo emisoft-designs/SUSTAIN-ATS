@@ -1,20 +1,80 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { motion } from 'framer-motion'
-import { MessageSquare, Send, Loader2, Users, Search } from 'lucide-react'
+import { MessageSquare, Send, Loader2, Users, Search, Wifi, WifiOff } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
-import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useChatRooms, useChatMessages, useSendMessage } from '@/hooks'
+import { useQueryClient } from '@tanstack/react-query'
+import { QUERY_KEYS, AUTH_TOKEN_KEY, USER_ID_KEY } from '@/constants'
 import type { ChatRoom, ChatMessage } from '@/types/chats.types'
 
+const WS_BASE = (process.env.NEXT_PUBLIC_WS_URL ?? 'ws://localhost:8000').replace(/\/$/, '')
+
+// ── WebSocket hook ─────────────────────────────────────────────────────────
+
+function useChatSocket(roomId: string | null, onMessage: (msg: ChatMessage) => void) {
+  const wsRef        = useRef<WebSocket | null>(null)
+  const [connected, setConnected] = useState(false)
+  const onMessageRef = useRef(onMessage)
+  useEffect(() => { onMessageRef.current = onMessage }, [onMessage])
+
+  useEffect(() => {
+    if (!roomId) return
+    const token = typeof window !== 'undefined' ? localStorage.getItem(AUTH_TOKEN_KEY) : null
+    if (!token) return
+
+    const url = `${WS_BASE}/ws/chat/${roomId}/?token=${encodeURIComponent(token)}`
+    const ws  = new WebSocket(url)
+    wsRef.current = ws
+
+    ws.onopen    = () => setConnected(true)
+    ws.onclose   = () => setConnected(false)
+    ws.onerror   = () => setConnected(false)
+    ws.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data)
+        if (data.type === 'chat_message') {
+          onMessageRef.current({
+            id:          data.id,
+            room:        roomId,
+            sender:      data.sender_id,
+            sender_name: data.sender,
+            content:     data.content,
+            read:        false,
+            created_at:  data.created_at,
+          })
+        }
+      } catch {/* ignore */}
+    }
+
+    return () => {
+      ws.close()
+      wsRef.current = null
+      setConnected(false)
+    }
+  }, [roomId])
+
+  const sendWs = useCallback((content: string) => {
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ content }))
+      return true
+    }
+    return false
+  }, [])
+
+  return { connected, sendWs }
+}
+
+// ── Sub-components ─────────────────────────────────────────────────────────
+
 function RoomItem({ room, active, onClick }: { room: ChatRoom; active: boolean; onClick: () => void }) {
-  const name = room.candidate_name ?? 'Candidate'
+  const name     = room.candidate_name ?? 'Candidate'
   const initials = name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()
 
   return (
@@ -45,53 +105,69 @@ function RoomItem({ room, active, onClick }: { room: ChatRoom; active: boolean; 
             </span>
           )}
         </div>
-        <p className="text-xs text-muted-foreground truncate">{room.last_message ?? 'Start the conversation'}</p>
+        <p className="text-xs text-muted-foreground truncate">
+          {(room.last_message as any)?.content ?? 'Start the conversation'}
+        </p>
       </div>
     </button>
   )
 }
 
-function MessageBubble({ msg, isOwn }: { msg: ChatMessage; isOwn: boolean }) {
-  return (
-    <div className={`flex ${isOwn ? 'justify-end' : 'justify-start'}`}>
-      <div className={`max-w-[75%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
-        isOwn
-          ? 'bg-primary text-primary-foreground rounded-br-md'
-          : 'bg-muted text-foreground rounded-bl-md'
-      }`}>
-        {msg.content}
-        <p className={`text-[10px] mt-1 ${isOwn ? 'text-primary-foreground/60' : 'text-muted-foreground'}`}>
-          {new Date(msg.created_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
-        </p>
-      </div>
-    </div>
-  )
-}
+// ── Main Component ─────────────────────────────────────────────────────────
 
 export default function RecruiterMessagesPage() {
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null)
-  const [draft, setDraft] = useState('')
-  const [roomSearch, setRoomSearch] = useState('')
+  const [draft, setDraft]                   = useState('')
+  const [roomSearch, setRoomSearch]         = useState('')
+  const [liveMessages, setLiveMessages]     = useState<ChatMessage[]>([])
+  const messagesEndRef                      = useRef<HTMLDivElement>(null)
+  const queryClient                         = useQueryClient()
 
-  const { data: rooms, isLoading: roomsLoading } = useChatRooms()
+  const currentUserId = typeof window !== 'undefined'
+    ? localStorage.getItem(USER_ID_KEY) ?? ''
+    : ''
+
+  const { data: rooms, isLoading: roomsLoading }       = useChatRooms()
   const { data: messages, isLoading: messagesLoading } = useChatMessages(selectedRoomId ?? '')
-  const sendMutation = useSendMessage()
+  const sendMutation                                    = useSendMessage()
 
-  const roomList: ChatRoom[] = (rooms as any)?.results ?? rooms ?? []
-  const messageList: ChatMessage[] = (messages as any)?.results ?? messages ?? []
+  const roomList: ChatRoom[]           = (rooms as any)?.results ?? rooms ?? []
+  const fetchedMessages: ChatMessage[] = (messages as any)?.results ?? messages ?? []
+  const selectedRoom = roomList.find(r => r.id === selectedRoomId)
 
   const filteredRooms = roomSearch
     ? roomList.filter(r => (r.candidate_name ?? '').toLowerCase().includes(roomSearch.toLowerCase()))
     : roomList
 
-  const selectedRoom = roomList.find(r => r.id === selectedRoomId)
+  const allMessages = [
+    ...fetchedMessages,
+    ...liveMessages.filter(lm => !fetchedMessages.some(fm => fm.id === lm.id)),
+  ].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+
+  const handleWsMessage = useCallback((msg: ChatMessage) => {
+    setLiveMessages(prev => {
+      if (prev.some(m => m.id === msg.id)) return prev
+      return [...prev, msg]
+    })
+    queryClient.invalidateQueries({ queryKey: QUERY_KEYS.chat.rooms() })
+  }, [queryClient])
+
+  const { connected, sendWs } = useChatSocket(selectedRoomId, handleWsMessage)
+
+  useEffect(() => { setLiveMessages([]) }, [selectedRoomId])
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [allMessages.length])
 
   const handleSend = () => {
     if (!selectedRoomId || !draft.trim()) return
-    sendMutation.mutate(
-      { roomId: selectedRoomId, content: draft.trim() },
-      { onSuccess: () => setDraft('') },
-    )
+    const content = draft.trim()
+    setDraft('')
+    const sentViaWs = sendWs(content)
+    if (!sentViaWs) {
+      sendMutation.mutate({ roomId: selectedRoomId, content })
+    }
   }
 
   return (
@@ -167,15 +243,22 @@ export default function RecruiterMessagesPage() {
             <>
               {/* Thread Header */}
               <CardHeader className="pb-3 border-b shrink-0">
-                <div className="flex items-center gap-3">
-                  <Avatar className="h-9 w-9">
-                    <AvatarFallback className="bg-primary/10 text-primary text-sm font-semibold">
-                      {(selectedRoom?.candidate_name ?? 'C').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()}
-                    </AvatarFallback>
-                  </Avatar>
-                  <div>
-                    <CardTitle className="text-sm font-semibold">{selectedRoom?.candidate_name ?? 'Candidate'}</CardTitle>
-                    <CardDescription className="text-xs">Candidate conversation</CardDescription>
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <Avatar className="h-9 w-9">
+                      <AvatarFallback className="bg-primary/10 text-primary text-sm font-semibold">
+                        {(selectedRoom?.candidate_name ?? 'C').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()}
+                      </AvatarFallback>
+                    </Avatar>
+                    <div>
+                      <CardTitle className="text-sm font-semibold">{selectedRoom?.candidate_name ?? 'Candidate'}</CardTitle>
+                      <CardDescription className="text-xs">Candidate conversation</CardDescription>
+                    </div>
+                  </div>
+                  <div title={connected ? 'Live' : 'Offline'}>
+                    {connected
+                      ? <Wifi className="w-4 h-4 text-green-500" />
+                      : <WifiOff className="w-4 h-4 text-muted-foreground" />}
                   </div>
                 </div>
               </CardHeader>
@@ -184,21 +267,34 @@ export default function RecruiterMessagesPage() {
               <ScrollArea className="flex-1 p-4">
                 {messagesLoading ? (
                   <div className="space-y-3">
-                    {[1, 2, 3].map(i => <Skeleton key={i} className={`h-10 rounded-2xl ${i % 2 === 0 ? 'w-2/3 ml-auto' : 'w-1/2'}`} />)}
+                    {[1, 2, 3].map(i => (
+                      <Skeleton key={i} className={`h-10 rounded-2xl ${i % 2 === 0 ? 'w-2/3 ml-auto' : 'w-1/2'}`} />
+                    ))}
                   </div>
-                ) : messageList.length === 0 ? (
+                ) : allMessages.length === 0 ? (
                   <div className="flex items-center justify-center h-full">
                     <p className="text-sm text-muted-foreground">No messages yet. Say hello!</p>
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    {messageList.map(msg => (
-                      <MessageBubble
-                        key={msg.id}
-                        msg={msg}
-                        isOwn={msg.sender === selectedRoom?.recruiter}
-                      />
-                    ))}
+                    {allMessages.map(msg => {
+                      const isOwn = msg.sender === currentUserId
+                      return (
+                        <div key={msg.id} className={`flex ${isOwn ? 'justify-end' : 'justify-start'}`}>
+                          <div className={`max-w-[75%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                            isOwn
+                              ? 'bg-primary text-primary-foreground rounded-br-md'
+                              : 'bg-muted text-foreground rounded-bl-md'
+                          }`}>
+                            {msg.content}
+                            <p className={`text-[10px] mt-1 ${isOwn ? 'text-primary-foreground/60' : 'text-muted-foreground'}`}>
+                              {new Date(msg.created_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
+                            </p>
+                          </div>
+                        </div>
+                      )
+                    })}
+                    <div ref={messagesEndRef} />
                   </div>
                 )}
               </ScrollArea>

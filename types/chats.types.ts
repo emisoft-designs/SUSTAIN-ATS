@@ -9,7 +9,7 @@ export interface ChatRoom {
   recruiter: string
   recruiter_name?: string
   application?: string | null
-  last_message?: string
+  last_message?: ChatMessage | null
   unread_count?: number
   created_at: string
   updated_at?: string

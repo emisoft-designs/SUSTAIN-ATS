@@ -1236,7 +1236,7 @@ export default function CandidateProfilePage() {
 
     {/* ── Experience Dialog (Add / Edit) ─────────────────────────────────── */}
     <Dialog open={!!expModal} onOpenChange={open => !open && setExpModal(false)}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{expModal === 'add' ? 'Add Work Experience' : 'Edit Work Experience'}</DialogTitle>
         </DialogHeader>
@@ -1301,7 +1301,7 @@ export default function CandidateProfilePage() {
 
     {/* ── Education Dialog (Add / Edit) ──────────────────────────────────── */}
     <Dialog open={!!eduModal} onOpenChange={open => !open && setEduModal(false)}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{eduModal === 'add' ? 'Add Education' : 'Edit Education'}</DialogTitle>
         </DialogHeader>

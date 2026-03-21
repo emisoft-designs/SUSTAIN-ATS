@@ -18,7 +18,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
 import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogClose,
 } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
@@ -168,7 +168,7 @@ function InterviewDetailDialog({
   return (
     <Dialog open={open} onOpenChange={v => !v && onClose()}>
       <DialogContent className="sm:max-w-2xl w-full max-h-[90vh] flex flex-col p-0">
-        <DialogHeader className="px-6 pt-6 pb-4 border-b">
+        <DialogHeader className="px-6 pt-6 pb-4 border-b shrink-0">
           <div className="flex items-center gap-4">
             <Avatar className="h-12 w-12">
               <AvatarImage src={process.candidate_avatar} />
@@ -323,6 +323,25 @@ function InterviewDetailDialog({
             )}
           </div>
         </ScrollArea>
+
+        <DialogFooter className="px-6 py-4 border-t shrink-0">
+          {live?.meeting_link ? (
+            <div className="flex gap-2 w-full">
+              <DialogClose asChild>
+                <Button variant="outline" className="flex-1">Close</Button>
+              </DialogClose>
+              <Button className="flex-1 gradient-brand text-white gap-2" asChild>
+                <a href={live.meeting_link} target="_blank" rel="noopener noreferrer">
+                  <Video className="w-4 h-4" />Join Meeting
+                </a>
+              </Button>
+            </div>
+          ) : (
+            <DialogClose asChild>
+              <Button variant="outline" className="w-full">Close</Button>
+            </DialogClose>
+          )}
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

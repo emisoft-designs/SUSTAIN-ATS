@@ -3,6 +3,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { useTheme } from 'next-themes'
 import { motion } from 'framer-motion'
 import {
   Bell, Shield, Mail, Smartphone, Monitor, Moon, Trash2,
@@ -82,8 +83,10 @@ export default function CandidateSettingsPage() {
   const [quietEnd,       setQuietEnd]       = useState<string>('')
   const [openToWork,     setOpenToWork]     = useState(false)
 
+  const { setTheme: applyDOMTheme } = useTheme()
+
   // Appearance prefs
-  const [theme,          setTheme]          = useState<'light' | 'dark' | 'system'>('system')
+  const [theme,          setLocalTheme]     = useState<'light' | 'dark' | 'system'>('system')
   const [language,       setLanguage]       = useState('en')
   const [timezone,       setTimezone]       = useState('UTC')
   const [emailFrequency, setEmailFrequency] = useState<'immediately' | 'daily' | 'weekly' | 'never'>('immediately')
@@ -104,7 +107,9 @@ export default function CandidateSettingsPage() {
   // Sync user appearance prefs
   useEffect(() => {
     if (userPrefs) {
-      setTheme(userPrefs.theme ?? 'system')
+      const t = (userPrefs.theme ?? 'system') as 'light' | 'dark' | 'system'
+      setLocalTheme(t)
+      applyDOMTheme(t)
       setLanguage(userPrefs.language ?? 'en')
       setTimezone(userPrefs.timezone ?? 'UTC')
       setEmailFrequency(userPrefs.email_frequency ?? 'immediately')
@@ -118,6 +123,7 @@ export default function CandidateSettingsPage() {
   }, [profile])
 
   function saveAppearance() {
+    applyDOMTheme(theme)
     updateUserPrefsMutation.mutate(
       { theme, language, timezone, email_frequency: emailFrequency },
       {
@@ -353,7 +359,7 @@ export default function CandidateSettingsPage() {
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-1.5">
                     <Label className="text-xs text-muted-foreground">Theme</Label>
-                    <Select value={theme} onValueChange={v => setTheme(v as typeof theme)}>
+                    <Select value={theme} onValueChange={v => { const t = v as typeof theme; setLocalTheme(t); applyDOMTheme(t); }}>
                       <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="light">Light</SelectItem>

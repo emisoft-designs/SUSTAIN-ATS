@@ -1,15 +1,10 @@
 // client/components/shared/floating-chat.tsx
-
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Card } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { ScrollArea } from '@/components/ui/scroll-area';
-import { MessageCircle, X, Send, Bot, User, Globe, Loader2 } from 'lucide-react';
+import { Send, X, MessageCircle, Globe, User, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { AUTH_TOKEN_KEY } from '@/constants';
 
 interface Message {
   id: string;
@@ -22,19 +17,30 @@ interface FloatingChatProps {
   className?: string;
 }
 
+// Same-origin Next.js route — proxies to Django server-side (no CORS issue).
+const ASSISTANT_URL = '/api/chat';
+
+const quickPrompts = [
+  'Am I eligible to apply?',
+  'What STEM jobs are available?',
+  'How does the selection process work?',
+];
+
 export default function FloatingChat({ className }: FloatingChatProps) {
-  const [isOpen, setIsOpen] = useState(false);
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [isOpen, setIsOpen]             = useState(false);
+  const [messages, setMessages]         = useState<Message[]>([]);
   const [inputMessage, setInputMessage] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [sessionId] = useState(() => `sustain_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`);
+  const [isLoading, setIsLoading]       = useState(false);
   const [hasNewMessage, setHasNewMessage] = useState(false);
-  const [isVisible, setIsVisible] = useState(false);
+  const [isVisible, setIsVisible]       = useState(false);
+  const [sessionId]                     = useState(
+    () => `sustain_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
+  );
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const timer = setTimeout(() => setIsVisible(true), 800);
-    return () => clearTimeout(timer);
+    const t = setTimeout(() => setIsVisible(true), 800);
+    return () => clearTimeout(t);
   }, []);
 
   useEffect(() => {
@@ -43,27 +49,14 @@ export default function FloatingChat({ className }: FloatingChatProps) {
 
   useEffect(() => {
     if (isOpen && messages.length === 0) {
-      const welcomeMessage: Message = {
+      setMessages([{
         id: 'welcome',
         sender_type: 'ai',
-        message: `Welcome to SUSTAIN Europe! 🌍
-
-I'm your AI guide for the Scaling Up STEM Talent from Africa in Europe programme — a Seefar Foundation initiative funded by the European Union.
-
-I can help you with:
-
-🎓 **Eligibility & Application** — Who can apply and how
-🔬 **STEM Opportunities** — Jobs in Germany and Ireland
-📋 **Selection Process** — 5-phase candidate journey
-✈️ **Pre-Departure Training** — Cultural orientation & skills
-🤝 **Employer Partnerships** — How businesses can join
-
-Are you a Nigerian STEM professional exploring opportunities, or an employer looking to connect with talent?`,
-        created_at: new Date().toISOString()
-      };
-      setMessages([welcomeMessage]);
+        message: `Welcome to SUSTAIN Europe!\n\nI'm your AI guide for the Scaling Up STEM Talent from Africa in Europe programme — a Seefar Foundation initiative funded by the European Union.\n\nI can help you with:\n• Eligibility & Application\n• STEM Opportunities in Germany and Ireland\n• The 5-phase candidate journey\n• Pre-Departure Training\n• Employer Partnerships\n\nAre you a STEM professional exploring opportunities, or an employer looking to connect with talent?`,
+        created_at: new Date().toISOString(),
+      }]);
     }
-  }, [isOpen]);
+  }, [isOpen, messages.length]);
 
   const handleSendMessage = async () => {
     if (!inputMessage.trim() || isLoading) return;
@@ -72,89 +65,73 @@ Are you a Nigerian STEM professional exploring opportunities, or an employer loo
       id: `user_${Date.now()}`,
       sender_type: 'user',
       message: inputMessage,
-      created_at: new Date().toISOString()
+      created_at: new Date().toISOString(),
     };
 
     setMessages(prev => [...prev, userMessage]);
+    const question = inputMessage;
     setInputMessage('');
     setIsLoading(true);
 
     try {
-      const response = await fetch('/api/chat', {
+      const token = typeof window !== 'undefined' ? localStorage.getItem(AUTH_TOKEN_KEY) : null;
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+
+      const response = await fetch(ASSISTANT_URL, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: inputMessage,
-          sessionId,
-          userEmail: null,
-          userName: 'SUSTAIN Applicant',
-          context: 'SUSTAIN Europe - Seefar Foundation STEM migration programme connecting Nigerian professionals to Germany and Ireland'
-        })
+        headers,
+        body: JSON.stringify({ message: question, session_id: sessionId }),
       });
 
       const data = await response.json();
+      const reply: string = data?.data?.message ?? data?.message ?? 'Sorry, I could not process that.';
 
-      const aiMessage: Message = {
+      setMessages(prev => [...prev, {
         id: `ai_${Date.now()}`,
         sender_type: 'ai',
-        message: data.message,
-        created_at: new Date().toISOString()
-      };
-
-      setMessages(prev => [...prev, aiMessage]);
+        message: reply,
+        created_at: new Date().toISOString(),
+      }]);
 
       if (!isOpen) setHasNewMessage(true);
-    } catch (error) {
-      console.error('Failed to send message:', error);
-      const errorMessage: Message = {
+    } catch {
+      setMessages(prev => [...prev, {
         id: `error_${Date.now()}`,
         sender_type: 'ai',
-        message: 'I\'m having trouble connecting right now. Please try again or visit seefar.org for direct support.',
-        created_at: new Date().toISOString()
-      };
-      setMessages(prev => [...prev, errorMessage]);
+        message: "I'm having trouble connecting right now. Please try again or visit seefar.org for direct support.",
+        created_at: new Date().toISOString(),
+      }]);
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleOpenChat = () => {
-    setIsOpen(true);
-    setHasNewMessage(false);
-  };
-
-  const handleKeyPress = (e: React.KeyboardEvent) => {
+  const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSendMessage();
     }
   };
 
-  const quickPrompts = [
-    'Am I eligible to apply?',
-    'What STEM jobs are available?',
-    'How does the selection work?',
-  ];
-
   return (
     <div
       className={cn(
         'fixed bottom-6 right-6 z-50 flex flex-col items-end transition-all duration-500',
         isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-8',
-        className
+        className,
       )}
     >
       {/* Chat Window */}
       {isOpen && (
-        <div className="mb-4 w-[360px] flex flex-col shadow-2xl rounded-2xl overflow-hidden border border-[#1a3a2a]/20 bg-white"
-          style={{ height: '520px', boxShadow: '0 20px 60px rgba(0,60,30,0.18)' }}
+        <div
+          className="mb-4 w-[360px] flex flex-col shadow-2xl rounded-2xl overflow-hidden border border-border bg-background"
+          style={{ height: '420px', boxShadow: '0 20px 60px rgba(0,60,30,0.18)' }}
         >
           {/* Header */}
           <div
             className="flex items-center justify-between px-4 py-3"
-            style={{
-              background: 'linear-gradient(135deg, #0b3d2e 0%, #1a6644 60%, #2a8a5a 100%)',
-            }}
+            style={{ background: 'linear-gradient(135deg, #0b3d2e 0%, #1a6644 60%, #2a8a5a 100%)' }}
           >
             <div className="flex items-center gap-3">
               <div className="relative">
@@ -179,13 +156,10 @@ Are you a Nigerian STEM professional exploring opportunities, or an employer loo
             </button>
           </div>
 
-          {/* Programme tag bar */}
-          <div className="flex gap-1.5 px-3 py-2 bg-[#f0faf5] border-b border-emerald-100">
-            {['🇳🇬 Nigeria', '🇩🇪 Germany', '🇮🇪 Ireland'].map((tag) => (
-              <span
-                key={tag}
-                className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800"
-              >
+          {/* Programme tags */}
+          <div className="flex gap-1.5 px-3 py-2 bg-muted/30 border-b border-border">
+            {['🇳🇬 Nigeria', '🇩🇪 Germany', '🇮🇪 Ireland'].map(tag => (
+              <span key={tag} className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
                 {tag}
               </span>
             ))}
@@ -195,33 +169,28 @@ Are you a Nigerian STEM professional exploring opportunities, or an employer loo
           </div>
 
           {/* Messages */}
-          <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3 bg-[#f8fdfb]">
-            {messages.map((message) => (
+          <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3 bg-muted/20">
+            {messages.map(msg => (
               <div
-                key={message.id}
-                className={cn(
-                  'flex gap-2',
-                  message.sender_type === 'user' ? 'justify-end' : 'justify-start'
-                )}
+                key={msg.id}
+                className={cn('flex gap-2', msg.sender_type === 'user' ? 'justify-end' : 'justify-start')}
               >
-                {message.sender_type === 'ai' && (
+                {msg.sender_type === 'ai' && (
                   <div className="flex-shrink-0 h-7 w-7 rounded-full bg-gradient-to-br from-[#0b3d2e] to-[#1a6644] flex items-center justify-center mt-0.5 shadow">
                     <Globe className="h-3.5 w-3.5 text-white" />
                   </div>
                 )}
-                <div
-                  className={cn(
-                    'px-3 py-2 rounded-2xl text-sm max-w-[75%] leading-relaxed',
-                    message.sender_type === 'user'
-                      ? 'bg-gradient-to-br from-[#0b3d2e] to-[#1a6644] text-white rounded-tr-sm shadow'
-                      : 'bg-white text-gray-800 rounded-tl-sm shadow-sm border border-emerald-100'
-                  )}
-                >
-                  <div className="whitespace-pre-wrap text-[13px]">{message.message}</div>
+                <div className={cn(
+                  'px-3 py-2 rounded-2xl text-sm max-w-[75%] leading-relaxed',
+                  msg.sender_type === 'user'
+                    ? 'bg-gradient-to-br from-[#0b3d2e] to-[#1a6644] text-white rounded-tr-sm shadow'
+                    : 'bg-card text-foreground rounded-tl-sm shadow-sm border border-border',
+                )}>
+                  <div className="whitespace-pre-wrap text-[13px]">{msg.message}</div>
                 </div>
-                {message.sender_type === 'user' && (
-                  <div className="flex-shrink-0 h-7 w-7 rounded-full bg-gray-200 flex items-center justify-center mt-0.5">
-                    <User className="h-3.5 w-3.5 text-gray-600" />
+                {msg.sender_type === 'user' && (
+                  <div className="flex-shrink-0 h-7 w-7 rounded-full bg-muted flex items-center justify-center mt-0.5">
+                    <User className="h-3.5 w-3.5 text-muted-foreground" />
                   </div>
                 )}
               </div>
@@ -232,7 +201,7 @@ Are you a Nigerian STEM professional exploring opportunities, or an employer loo
                 <div className="flex-shrink-0 h-7 w-7 rounded-full bg-gradient-to-br from-[#0b3d2e] to-[#1a6644] flex items-center justify-center shadow">
                   <Globe className="h-3.5 w-3.5 text-white" />
                 </div>
-                <div className="bg-white border border-emerald-100 px-4 py-3 rounded-2xl rounded-tl-sm shadow-sm">
+                <div className="bg-card border border-border px-4 py-3 rounded-2xl rounded-tl-sm shadow-sm">
                   <div className="flex items-center gap-1.5">
                     <div className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-bounce" />
                     <div className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-bounce" style={{ animationDelay: '0.15s' }} />
@@ -242,16 +211,14 @@ Are you a Nigerian STEM professional exploring opportunities, or an employer loo
               </div>
             )}
 
-            {/* Quick prompt chips — only show after welcome and no user messages yet */}
+            {/* Quick prompts — only on welcome */}
             {messages.length === 1 && !isLoading && (
               <div className="flex flex-col gap-1.5 pt-1">
-                {quickPrompts.map((prompt) => (
+                {quickPrompts.map(prompt => (
                   <button
                     key={prompt}
-                    onClick={() => {
-                      setInputMessage(prompt);
-                    }}
-                    className="text-left text-[12px] px-3 py-1.5 rounded-xl border border-emerald-200 bg-white hover:bg-emerald-50 text-emerald-800 transition-colors shadow-sm"
+                    onClick={() => setInputMessage(prompt)}
+                    className="text-left text-[12px] px-3 py-1.5 rounded-xl border border-emerald-200 bg-background hover:bg-emerald-50 dark:hover:bg-emerald-900/20 text-emerald-800 dark:text-emerald-400 transition-colors shadow-sm"
                   >
                     {prompt}
                   </button>
@@ -263,30 +230,26 @@ Are you a Nigerian STEM professional exploring opportunities, or an employer loo
           </div>
 
           {/* Input */}
-          <div className="px-3 pt-2 pb-3 bg-white border-t border-emerald-100">
+          <div className="px-3 pt-2 pb-3 bg-background border-t border-border">
             <div className="flex gap-2">
               <input
                 type="text"
                 placeholder="Ask about SUSTAIN Europe..."
                 value={inputMessage}
-                onChange={(e) => setInputMessage(e.target.value)}
-                onKeyDown={handleKeyPress}
+                onChange={e => setInputMessage(e.target.value)}
+                onKeyDown={handleKeyDown}
                 disabled={isLoading}
-                className="flex-1 text-[13px] px-3 py-2 rounded-xl border border-emerald-200 focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-[#f8fdfb] placeholder:text-gray-400"
+                className="flex-1 text-[13px] px-3 py-2 rounded-xl border border-emerald-200 focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-background text-foreground placeholder:text-muted-foreground"
               />
               <button
                 onClick={handleSendMessage}
                 disabled={isLoading || !inputMessage.trim()}
                 className="flex-shrink-0 h-9 w-9 rounded-xl bg-gradient-to-br from-[#0b3d2e] to-[#1a6644] text-white flex items-center justify-center hover:opacity-90 disabled:opacity-40 transition-all shadow"
               >
-                {isLoading ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Send className="h-4 w-4" />
-                )}
+                {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
               </button>
             </div>
-            <p className="text-[10px] text-gray-400 mt-1.5 text-center">
+            <p className="text-[10px] text-muted-foreground mt-1.5 text-center">
               AI-powered · Seefar SUSTAIN Programme · Available 24/7
             </p>
           </div>
@@ -295,7 +258,7 @@ Are you a Nigerian STEM professional exploring opportunities, or an employer loo
 
       {/* Floating Button */}
       <button
-        onClick={handleOpenChat}
+        onClick={() => { setIsOpen(o => !o); setHasNewMessage(false); }}
         className="relative h-14 w-14 rounded-2xl flex items-center justify-center text-white shadow-2xl transition-all duration-200 hover:scale-105 active:scale-95"
         style={{
           background: 'linear-gradient(135deg, #0b3d2e 0%, #1a6644 60%, #2a8a5a 100%)',
@@ -303,17 +266,10 @@ Are you a Nigerian STEM professional exploring opportunities, or an employer loo
         }}
         aria-label="Open SUSTAIN chat assistant"
       >
-        {isOpen ? (
-          <X className="h-6 w-6" />
-        ) : (
-          <MessageCircle className="h-6 w-6" />
-        )}
+        {isOpen ? <X className="h-6 w-6" /> : <MessageCircle className="h-6 w-6" />}
         {hasNewMessage && !isOpen && (
-          <span className="absolute -top-1 -right-1 h-5 w-5 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center shadow">
-            !
-          </span>
+          <span className="absolute -top-1 -right-1 h-5 w-5 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center shadow">!</span>
         )}
-        {/* Pulse ring */}
         {!isOpen && (
           <span className="absolute inset-0 rounded-2xl ring-2 ring-emerald-400/40 animate-ping" />
         )}

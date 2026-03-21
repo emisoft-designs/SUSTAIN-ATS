@@ -1,10 +1,9 @@
 // client/app/(protected)/candidate/[id]/messages/page.tsx
-
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { motion } from 'framer-motion'
-import { MessageSquare, Send, Loader2, Users } from 'lucide-react'
+import { MessageSquare, Send, Loader2, Users, Wifi, WifiOff } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -12,24 +11,126 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useChatRooms, useChatMessages, useSendMessage } from '@/hooks'
+import { useQueryClient } from '@tanstack/react-query'
+import { QUERY_KEYS, AUTH_TOKEN_KEY, USER_ID_KEY } from '@/constants'
+import type { ChatRoom, ChatMessage } from '@/types/chats.types'
+
+const WS_BASE = (process.env.NEXT_PUBLIC_WS_URL ?? 'ws://localhost:8000').replace(/\/$/, '')
+
+// ── WebSocket hook for a single chat room ────────────────────────────────────
+
+function useChatSocket(roomId: string | null, onMessage: (msg: ChatMessage) => void) {
+  const wsRef      = useRef<WebSocket | null>(null)
+  const [connected, setConnected] = useState(false)
+  const onMessageRef = useRef(onMessage)
+  useEffect(() => { onMessageRef.current = onMessage }, [onMessage])
+
+  useEffect(() => {
+    if (!roomId) return
+
+    const token = typeof window !== 'undefined' ? localStorage.getItem(AUTH_TOKEN_KEY) : null
+    if (!token) return
+
+    const url = `${WS_BASE}/ws/chat/${roomId}/?token=${encodeURIComponent(token)}`
+    const ws  = new WebSocket(url)
+    wsRef.current = ws
+
+    ws.onopen  = () => setConnected(true)
+    ws.onclose = () => setConnected(false)
+    ws.onerror = () => setConnected(false)
+    ws.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data)
+        if (data.type === 'chat_message') {
+          onMessageRef.current({
+            id:         data.id,
+            room:       roomId,
+            sender:     data.sender_id,
+            sender_name: data.sender,
+            content:    data.content,
+            read:       false,
+            created_at: data.created_at,
+          })
+        }
+      } catch {/* ignore */}
+    }
+
+    return () => {
+      ws.close()
+      wsRef.current = null
+      setConnected(false)
+    }
+  }, [roomId])
+
+  const sendWs = useCallback((content: string) => {
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ content }))
+      return true
+    }
+    return false
+  }, [])
+
+  return { connected, sendWs }
+}
+
+// ── Component ─────────────────────────────────────────────────────────────────
 
 export default function CandidateMessagesPage() {
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null)
-  const [draft, setDraft] = useState('')
+  const [draft, setDraft]                   = useState('')
+  const [liveMessages, setLiveMessages]     = useState<ChatMessage[]>([])
+  const messagesEndRef                      = useRef<HTMLDivElement>(null)
+  const queryClient                         = useQueryClient()
 
-  const { data: rooms, isLoading: roomsLoading } = useChatRooms()
+  const currentUserId = typeof window !== 'undefined'
+    ? localStorage.getItem(USER_ID_KEY) ?? ''
+    : ''
+
+  const { data: rooms, isLoading: roomsLoading }       = useChatRooms()
   const { data: messages, isLoading: messagesLoading } = useChatMessages(selectedRoomId ?? '')
-  const sendMutation = useSendMessage()
+  const sendMutation                                    = useSendMessage()
 
-  const roomList = (rooms as any)?.results ?? rooms ?? []
-  const messageList = (messages as any)?.results ?? messages ?? []
+  const roomList: ChatRoom[]       = (rooms as any)?.results ?? rooms ?? []
+  const fetchedMessages: ChatMessage[] = (messages as any)?.results ?? messages ?? []
+  const selectedRoom = roomList.find(r => r.id === selectedRoomId)
+
+  // Merge fetched + live WS messages (deduplicate by id)
+  const allMessages = [
+    ...fetchedMessages,
+    ...liveMessages.filter(lm => !fetchedMessages.some(fm => fm.id === lm.id)),
+  ].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+
+  const handleWsMessage = useCallback((msg: ChatMessage) => {
+    setLiveMessages(prev => {
+      if (prev.some(m => m.id === msg.id)) return prev
+      return [...prev, msg]
+    })
+    // Refresh room list so unread_count and last_message stay up to date
+    queryClient.invalidateQueries({ queryKey: QUERY_KEYS.chat.rooms() })
+  }, [queryClient])
+
+  const { connected, sendWs } = useChatSocket(selectedRoomId, handleWsMessage)
+
+  // Clear live buffer when switching rooms
+  useEffect(() => {
+    setLiveMessages([])
+  }, [selectedRoomId])
+
+  // Auto-scroll to bottom on new messages
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [allMessages.length])
 
   const handleSend = () => {
     if (!selectedRoomId || !draft.trim()) return
-    sendMutation.mutate(
-      { roomId: selectedRoomId, content: draft.trim() },
-      { onSuccess: () => setDraft('') },
-    )
+    const content = draft.trim()
+    setDraft('')
+
+    // Try WebSocket first; fall back to REST
+    const sentViaWs = sendWs(content)
+    if (!sentViaWs) {
+      sendMutation.mutate({ roomId: selectedRoomId, content })
+    }
   }
 
   return (
@@ -39,85 +140,143 @@ export default function CandidateMessagesPage() {
         <p className="text-muted-foreground text-sm mt-1">Communicate with recruiters and hiring teams</p>
       </motion.div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 h-[600px]">
-        {/* Room list */}
-        <Card className="flex flex-col">
-          <CardHeader className="pb-3">
+      <motion.div
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.1 }}
+        className="grid grid-cols-1 md:grid-cols-3 gap-4"
+        style={{ height: 'min(640px, calc(100vh - 220px))' }}
+      >
+        {/* Sidebar: Room List */}
+        <Card className="flex flex-col overflow-hidden">
+          <CardHeader className="pb-3 shrink-0">
             <CardTitle className="flex items-center gap-2 text-base">
               <Users className="w-4 h-4" />Conversations
             </CardTitle>
           </CardHeader>
-          <CardContent className="flex-1 p-0">
+          <CardContent className="flex-1 p-0 overflow-hidden">
             <ScrollArea className="h-full">
               {roomsLoading ? (
                 <div className="space-y-2 p-3">
                   {[1, 2, 3].map(i => <Skeleton key={i} className="h-14 w-full rounded-lg" />)}
                 </div>
-              ) : (roomList as any[]).length === 0 ? (
-                <div className="p-6 text-center text-sm text-muted-foreground">No conversations yet</div>
+              ) : roomList.length === 0 ? (
+                <div className="p-6 text-center">
+                  <MessageSquare className="w-8 h-8 text-muted-foreground/30 mx-auto mb-2" />
+                  <p className="text-sm text-muted-foreground">No conversations yet</p>
+                </div>
               ) : (
-                <div className="space-y-1 p-2">
-                  {(roomList as any[]).map((room: any) => (
-                    <button
-                      key={room.id}
-                      onClick={() => setSelectedRoomId(room.id)}
-                      className={`w-full flex items-center gap-3 p-3 rounded-lg text-left transition-colors ${
-                        selectedRoomId === room.id ? 'bg-primary/10 text-primary' : 'hover:bg-muted'
-                      }`}
-                    >
-                      <Avatar className="h-8 w-8 shrink-0">
-                        <AvatarFallback className="text-xs">{(room.name ?? 'R')[0]}</AvatarFallback>
-                      </Avatar>
-                      <div className="min-w-0 flex-1">
-                        <p className="font-medium text-sm truncate">{room.name ?? 'Recruiter'}</p>
-                        <p className="text-xs text-muted-foreground truncate">{room.last_message ?? 'No messages'}</p>
-                      </div>
-                    </button>
-                  ))}
+                <div className="space-y-0.5 p-2">
+                  {roomList.map((room) => {
+                    const name     = room.recruiter_name ?? 'Recruiter'
+                    const initials = name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()
+                    return (
+                      <button
+                        key={room.id}
+                        onClick={() => setSelectedRoomId(room.id)}
+                        className={`w-full flex items-center gap-3 p-3 rounded-lg text-left transition-colors ${
+                          selectedRoomId === room.id ? 'bg-primary/10 text-primary' : 'hover:bg-muted'
+                        }`}
+                      >
+                        <div className="relative shrink-0">
+                          <Avatar className="h-9 w-9">
+                            <AvatarFallback className="text-xs font-semibold">{initials}</AvatarFallback>
+                          </Avatar>
+                          {(room.unread_count ?? 0) > 0 && (
+                            <span className="absolute -top-1 -right-1 bg-primary text-primary-foreground text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center">
+                              {room.unread_count}
+                            </span>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="font-medium text-sm truncate">{name}</p>
+                          <p className="text-xs text-muted-foreground truncate">
+                            {room.last_message?.content ?? 'Start the conversation'}
+                          </p>
+                        </div>
+                      </button>
+                    )
+                  })}
                 </div>
               )}
             </ScrollArea>
           </CardContent>
         </Card>
 
-        {/* Message thread */}
-        <Card className="md:col-span-2 flex flex-col">
+        {/* Main: Message Thread */}
+        <Card className="md:col-span-2 flex flex-col overflow-hidden">
           {!selectedRoomId ? (
-            <div className="flex-1 flex flex-col items-center justify-center gap-3 text-center p-6">
-              <MessageSquare className="w-12 h-12 text-muted-foreground/30" />
-              <p className="font-medium text-muted-foreground">Select a conversation</p>
-              <p className="text-sm text-muted-foreground">Choose a chat room to view messages</p>
+            <div className="flex-1 flex flex-col items-center justify-center gap-4 text-center p-8">
+              <div className="w-16 h-16 rounded-2xl bg-primary/10 flex items-center justify-center">
+                <MessageSquare className="w-8 h-8 text-primary" />
+              </div>
+              <div>
+                <p className="font-semibold text-foreground">Select a conversation</p>
+                <p className="text-sm text-muted-foreground mt-1">Choose a chat to view messages</p>
+              </div>
             </div>
           ) : (
             <>
-              <CardHeader className="pb-3 border-b">
-                <CardTitle className="text-base">
-                  {(roomList as any[]).find((r: any) => r.id === selectedRoomId)?.name ?? 'Conversation'}
-                </CardTitle>
-                <CardDescription>Chat with your recruiter</CardDescription>
+              {/* Thread Header */}
+              <CardHeader className="pb-3 border-b shrink-0">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <Avatar className="h-9 w-9">
+                      <AvatarFallback className="bg-primary/10 text-primary text-sm font-semibold">
+                        {(selectedRoom?.recruiter_name ?? 'R').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()}
+                      </AvatarFallback>
+                    </Avatar>
+                    <div>
+                      <CardTitle className="text-sm font-semibold">{selectedRoom?.recruiter_name ?? 'Recruiter'}</CardTitle>
+                      <CardDescription className="text-xs">Recruiter conversation</CardDescription>
+                    </div>
+                  </div>
+                  <div title={connected ? 'Live' : 'Offline'}>
+                    {connected
+                      ? <Wifi className="w-4 h-4 text-green-500" />
+                      : <WifiOff className="w-4 h-4 text-muted-foreground" />}
+                  </div>
+                </div>
               </CardHeader>
+
+              {/* Messages */}
               <ScrollArea className="flex-1 p-4">
                 {messagesLoading ? (
                   <div className="space-y-3">
-                    {[1, 2, 3].map(i => <Skeleton key={i} className="h-10 w-2/3 rounded-lg" />)}
+                    {[1, 2, 3].map(i => (
+                      <Skeleton key={i} className={`h-10 rounded-2xl ${i % 2 === 0 ? 'w-2/3 ml-auto' : 'w-1/2'}`} />
+                    ))}
                   </div>
-                ) : (messageList as any[]).length === 0 ? (
-                  <p className="text-sm text-muted-foreground text-center py-8">No messages yet. Say hello!</p>
+                ) : allMessages.length === 0 ? (
+                  <div className="flex items-center justify-center h-full">
+                    <p className="text-sm text-muted-foreground">No messages yet. Say hello!</p>
+                  </div>
                 ) : (
                   <div className="space-y-3">
-                    {(messageList as any[]).map((msg: any) => (
-                      <div key={msg.id} className={`flex ${msg.is_mine ? 'justify-end' : 'justify-start'}`}>
-                        <div className={`max-w-[70%] rounded-2xl px-4 py-2 text-sm ${
-                          msg.is_mine ? 'bg-primary text-primary-foreground' : 'bg-muted'
-                        }`}>
-                          {msg.content}
+                    {allMessages.map(msg => {
+                      const isOwn = msg.sender === currentUserId
+                      return (
+                        <div key={msg.id} className={`flex ${isOwn ? 'justify-end' : 'justify-start'}`}>
+                          <div className={`max-w-[75%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                            isOwn
+                              ? 'bg-primary text-primary-foreground rounded-br-md'
+                              : 'bg-muted text-foreground rounded-bl-md'
+                          }`}>
+                            {msg.content}
+                            <p className={`text-[10px] mt-1 ${isOwn ? 'text-primary-foreground/60' : 'text-muted-foreground'}`}>
+                              {new Date(msg.created_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
+                            </p>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      )
+                    })}
+                    <div ref={messagesEndRef} />
                   </div>
                 )}
               </ScrollArea>
-              <div className="p-3 border-t flex gap-2">
+
+              {/* Input */}
+              <div className="p-3 border-t shrink-0 flex gap-2">
                 <Input
                   value={draft}
                   onChange={e => setDraft(e.target.value)}
@@ -131,13 +290,15 @@ export default function CandidateMessagesPage() {
                   onClick={handleSend}
                   disabled={!draft.trim() || sendMutation.isPending}
                 >
-                  {sendMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                  {sendMutation.isPending
+                    ? <Loader2 className="w-4 h-4 animate-spin" />
+                    : <Send className="w-4 h-4" />}
                 </Button>
               </div>
             </>
           )}
         </Card>
-      </div>
+      </motion.div>
     </main>
   )
 }

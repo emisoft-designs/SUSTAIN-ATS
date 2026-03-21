@@ -574,6 +574,7 @@ export function useCVProcessingSocket() {
         progress: 0,
         message:  '',
     })
+    const stepRef = useRef(state.step)
 
     const disconnect = useCallback(() => {
         if (wsRef.current) {
@@ -631,12 +632,15 @@ export function useCVProcessingSocket() {
         }
 
         ws.onclose = (ev) => {
-            // Unexpected close (not initiated by us)
-            if (ev.code !== 1000 && state.step !== 'complete' && state.step !== 'error') {
+            // Unexpected close (not initiated by us) — use stepRef to avoid stale closure
+            if (ev.code !== 1000 && stepRef.current !== 'complete' && stepRef.current !== 'error') {
                 setState(prev => ({ ...prev, step: 'error', message: 'Progress tracking disconnected. Your CV is still being processed in the background.' }))
             }
         }
     }, [disconnect, queryClient]) // eslint-disable-line react-hooks/exhaustive-deps
+
+    // Keep stepRef in sync so ws.onclose always sees the latest step
+    useEffect(() => { stepRef.current = state.step }, [state.step])
 
     // Clean up on unmount
     useEffect(() => () => disconnect(), [disconnect])
