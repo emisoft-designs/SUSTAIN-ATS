@@ -22,10 +22,10 @@ export interface Skill {
   name: string
 }
 
+/** Read shape returned by GET /candidates/skills/ */
 export interface CandidateSkill {
   id: string
-  skill: Skill          // nested read
-  skill_id?: string     // write-only UUID when creating
+  skill: Skill          // always nested on reads
   level: SkillLevel
   years_experience: number
 }
@@ -78,9 +78,9 @@ export interface CandidateVideo {
   video_type: "intro" | "assessment"
   video_url: string
   duration_sec: number
-  transcript: string
+  transcript?: string
   ai_score: number | null
-  ai_feedback: Record<string, unknown>
+  ai_feedback: Record<string, unknown> | null
   reviewed: boolean
   created_at: string
 }
@@ -193,10 +193,32 @@ export type CandidateProfileUpdatePayload = Partial<
   >
 >
 
-export interface CandidateSkillCreatePayload {
-  skill_id?: string       // write-only UUID (optional — for programmatic lookup)
-  skill_name?: string     // human-readable name (auto-creates Skill if not found)
-  level: SkillLevel
+/**
+ * POST /candidates/skills/ — must supply exactly one of skill_id or skill_name
+ * so the backend can resolve or create the underlying Skill record.
+ */
+export type CandidateSkillCreatePayload =
+  | {
+      skill_id: string
+      skill_name?: never
+      level: SkillLevel
+      years_experience?: number
+    }
+  | {
+      skill_name: string
+      skill_id?: never
+      level: SkillLevel
+      years_experience?: number
+    }
+
+/**
+ * PATCH /candidates/skills/{id}/ — only level and years_experience may be
+ * changed.  The skill FK is immutable once the record is created, so neither
+ * skill_id nor skill_name should be sent — omitting them prevents the
+ * serializer's create-only validation from triggering on partial updates.
+ */
+export interface CandidateSkillUpdatePayload {
+  level?: SkillLevel
   years_experience?: number
 }
 
@@ -281,7 +303,6 @@ export interface CandidateFilters {
   page?: number
   page_size?: number
 }
-
 
 export interface VerificationFilters {
   status?: VerificationStatus

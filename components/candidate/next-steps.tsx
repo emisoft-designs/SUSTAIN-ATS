@@ -1,4 +1,5 @@
-// src/components/candidate/NextSteps.tsx
+// src/components/candidate/next-steps.tsx
+
 'use client'
 
 import React, { useState } from 'react'

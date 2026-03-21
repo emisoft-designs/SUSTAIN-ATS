@@ -1,4 +1,11 @@
-// client/services/candidate.service.ts
+// ─────────────────────────────────────────────────────────────────────────────
+// PATCH: client/services/candidate.service.ts
+// Change the updateSkill method signature from:
+//   async updateSkill(id: string, data: Partial<CandidateSkillCreatePayload>)
+// to:
+//   async updateSkill(id: string, data: CandidateSkillUpdatePayload)
+// ─────────────────────────────────────────────────────────────────────────────
+
 import apiClient from "@/lib/api-client"
 import { PaginatedResponse } from "@/types/common.types"
 import {
@@ -7,6 +14,7 @@ import {
     CandidateProfileUpdatePayload,
     CandidateSkill,
     CandidateSkillCreatePayload,
+    CandidateSkillUpdatePayload,
     CandidateVerification,
     CandidateVerificationSummary,
     CandidateVideo,
@@ -24,7 +32,7 @@ import {
     CandidateFilters,
     VerificationFilters,
     DocumentUploadResponse,
-} from "@/types/candidate.types"
+} from "@/types"
 
 // ─── Route map ────────────────────────────────────────────────────────────────
 // GET    /api/v1/candidates/profiles/                  list
@@ -102,7 +110,15 @@ export const candidateService = {
         return apiClient.post("/candidates/skills/", data)
     },
 
-    async updateSkill(id: string, data: Partial<CandidateSkillCreatePayload>): Promise<CandidateSkill> {
+    //  BEFORE:
+    //  async updateSkill(id: string, data: Partial<CandidateSkillCreatePayload>): Promise<CandidateSkill> {
+    //      return apiClient.patch(`/candidates/skills/${id}/`, data)
+    //  },
+    
+    //  AFTER:
+    async updateSkill(id: string, data: CandidateSkillUpdatePayload): Promise<CandidateSkill> {
+        // Only send level and/or years_experience — never skill_id or skill_name.
+        // Those are create-only fields; sending them on a PATCH triggers a 400.
         return apiClient.patch(`/candidates/skills/${id}/`, data)
     },
 

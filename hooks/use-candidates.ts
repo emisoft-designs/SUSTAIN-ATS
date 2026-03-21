@@ -13,6 +13,7 @@ import type {
 import type {
     CandidateProfileUpdatePayload,
     CandidateSkillCreatePayload,
+    CandidateSkillUpdatePayload,
     WorkExperiencePayload,
     EducationPayload,
     ProjectPayload,
@@ -123,7 +124,10 @@ export function useCreateSkill() {
 export function useUpdateSkill() {
     const queryClient = useQueryClient()
     return useMutation({
-        mutationFn: ({ id, data }: { id: string; data: Partial<CandidateSkillCreatePayload> }) =>
+        // Use CandidateSkillUpdatePayload (level + years_experience only).
+        // Never send skill_id or skill_name on a PATCH — the skill FK is
+        // immutable and those fields trigger the create-only validation.
+        mutationFn: ({ id, data }: { id: string; data: CandidateSkillUpdatePayload }) =>
             candidateService.updateSkill(id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: QUERY_KEYS.candidates.skills() })
@@ -621,13 +625,15 @@ export function useCVProcessingSocket() {
         }
 
         ws.onerror = () => {
-            setState({ step: 'error', progress: 0, message: 'Connection error. Please try again.' })
+            // WebSocket unavailable (e.g. server running without ASGI/Daphne).
+            // CV is still being processed in the background via Celery.
+            setState({ step: 'error', progress: 0, message: 'Progress tracking unavailable. Your CV is still being processed in the background.' })
         }
 
         ws.onclose = (ev) => {
             // Unexpected close (not initiated by us)
             if (ev.code !== 1000 && state.step !== 'complete' && state.step !== 'error') {
-                setState(prev => ({ ...prev, step: 'error', message: 'Connection lost.' }))
+                setState(prev => ({ ...prev, step: 'error', message: 'Progress tracking disconnected. Your CV is still being processed in the background.' }))
             }
         }
     }, [disconnect, queryClient]) // eslint-disable-line react-hooks/exhaustive-deps

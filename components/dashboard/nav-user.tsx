@@ -1,3 +1,5 @@
+// client/components/dashboard/nav-user.tsx
+
 "use client"
 
 import {

@@ -76,8 +76,8 @@ export interface JobPost {
   experience_level?: ExperienceLevel
 
   // ── Compensation ─────────────────────────────────────────────────────────────
-  salary_min?: number | null
-  salary_max?: number | null
+  salary_min?: number
+  salary_max?: number
   currency?: string               // default: 'EUR'
 
   // ── Content arrays ──────────────────────────────────────────────────────────
@@ -124,8 +124,8 @@ export interface JobPostSummary
   remote: boolean
   job_type: JobType
   experience_level: ExperienceLevel
-  salary_min: number | null
-  salary_max: number | null
+  salary_min?: number
+  salary_max?: number
   currency: string
   deadline: string | null
   is_active: boolean

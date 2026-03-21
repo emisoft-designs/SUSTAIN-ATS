@@ -1,3 +1,5 @@
+// client/components/auth/auth-guard.tsx
+
 "use client"
 
 /**
@@ -22,7 +24,7 @@ import { useEffect, useState } from "react"
 import { useRouter, usePathname } from "next/navigation"
 import { ROLE_ROUTES } from "@/constants"
 import { useAuth } from "@/hooks"
-import { Loader2 } from "lucide-react"
+import { PageSpinner } from "@/components/ui/spinner"
 
 export function AuthGuard({ children }: { children: React.ReactNode }) {
     const router   = useRouter()
@@ -51,9 +53,13 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
         }
 
         // Cross-role guard: redirect the user if they are in another role's section.
-        // e.g. a "candidate" visiting /recruiter/* is sent to /candidate/.
-        const dashboardRoute = ROLE_ROUTES[user!.role] ?? "/sign-in"
-        const rolePrefix     = "/" + dashboardRoute.split("/")[1] // e.g. "/candidate"
+        // e.g. a "candidate" visiting /recruiter/* is sent to /candidate/{id}/.
+        // ID-scoped roles embed the user ID in the URL path.
+        const ID_SCOPED_ROLES = new Set(["candidate", "recruiter", "interviewer", "admin", "super_admin", "board"])
+        const dashboardRoute = ID_SCOPED_ROLES.has(user!.role)
+            ? `/${user!.role}/${user!.id}/`
+            : (ROLE_ROUTES[user!.role] ?? "/sign-in")
+        const rolePrefix = "/" + user!.role  // e.g. "/candidate", "/recruiter"
         if (!pathname.startsWith(rolePrefix)) {
             router.replace(dashboardRoute)
         }
@@ -63,11 +69,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
     // session state is known. This is the same element rendered by the server,
     // so React hydrates without a mismatch.
     if (!mounted || isLoading) {
-        return (
-            <div className="flex items-center justify-center min-h-screen">
-                <Loader2 size={24} className="animate-spin text-muted-foreground" />
-            </div>
-        )
+        return <PageSpinner />
     }
 
     // if (!isAuthenticated) {

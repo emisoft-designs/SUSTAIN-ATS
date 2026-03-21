@@ -1,6 +1,9 @@
+// client/components/candidate/recommended-jobs-cards.tsx
+
 'use client'
 
 import React, { useState } from 'react'
+import { useParams } from 'next/navigation'
 import { motion } from 'framer-motion'
 import { MapPin, Briefcase, Bookmark, BookmarkCheck, Sparkles, ArrowRight } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
@@ -42,6 +45,8 @@ interface RecommendedJobsCardProps {
 
 export function RecommendedJobsCard({ scores, loading }: RecommendedJobsCardProps) {
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set())
+  const params = useParams<{ id: string }>()
+  const candidateId = params?.id ?? ''
 
   const toggleSave = (id: string) => {
     setSavedIds(prev => {
@@ -86,7 +91,7 @@ export function RecommendedJobsCard({ scores, loading }: RecommendedJobsCardProp
               Complete your profile to unlock AI-powered job recommendations.
             </p>
             <Button className="mt-3 gradient-brand text-white text-xs h-8" asChild>
-              <a href="/candidate/profile">Complete Profile</a>
+              <a href="/candidate/${candidateId}/profile">Complete Profile</a>
             </Button>
           </div>
         </CardContent>
@@ -103,7 +108,7 @@ export function RecommendedJobsCard({ scores, loading }: RecommendedJobsCardProp
             <CardDescription>AI-matched jobs based on your profile</CardDescription>
           </div>
           <Button variant="ghost" size="sm" className="h-7 text-xs gap-1 text-primary" asChild>
-            <a href="/candidate/jobs">View All <ArrowRight className="w-3 h-3" /></a>
+            <a href="/candidate/${candidateId}/jobs">View All <ArrowRight className="w-3 h-3" /></a>
           </Button>
         </div>
       </CardHeader>
@@ -159,10 +164,10 @@ export function RecommendedJobsCard({ scores, loading }: RecommendedJobsCardProp
 
               <div className="flex gap-2 pt-2.5 border-t">
                 <Button size="sm" variant="outline" className="flex-1 h-7 text-xs" asChild>
-                  <a href={`/candidate/jobs/${jobId}`}>View Details</a>
+                  <a href={`/candidate/${candidateId}/jobs/${jobId}`}>View Details</a>
                 </Button>
                 <Button size="sm" className="flex-1 h-7 text-xs gradient-brand text-white" asChild>
-                  <a href={`/candidate/jobs/${jobId}/apply`}>Quick Apply</a>
+                  <a href={`/candidate/${candidateId}/jobs/${jobId}/apply`}>Quick Apply</a>
                 </Button>
               </div>
             </motion.div>

@@ -15,6 +15,7 @@ export function NavMain({
   items,
 }: {
   items: {
+    userid: string
     title: string
     url: string
     icon?: LucideIcon
@@ -50,7 +51,7 @@ export function NavMain({
             return (
               <SidebarMenuItem key={item.title}>
                 <SidebarMenuButton asChild tooltip={item.title} className="my-3">
-                  <Link href={item.url}>
+                  <Link href={item.url.replace("[id]", item.userid)}>
                     {Icon && <Icon />}
                     <span>{item.title}</span>
                   </Link>

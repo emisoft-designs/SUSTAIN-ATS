@@ -1,3 +1,5 @@
+// client/components/candidate/chart-area-interactive.tsx
+
 "use client"
 
 import * as React from "react"

@@ -136,11 +136,17 @@ export interface UserPreference {
 
 export type UserPreferenceUpdatePayload = Partial<Omit<UserPreference, "updated_at">>
 
+// Used by server-side page guards (e.g. candidate/[id]/page.tsx) to redirect
+// users who land on the wrong role's dashboard.
+// ID-scoped roles (candidate, recruiter) route through /dashboard so the
+// server-side route handler can resolve the correct /role/{id}/ URL from cookies.
+// ID-scoped roles route through /dashboard so the server handler can build
+// the correct /{role}/{id}/ URL from cookies. Flat roles redirect directly.
 export const ROLE_REDIRECT_MAP: Record<UserRole, string> = {
-  super_admin: "/admin/",
-  admin:       "/admin/",
-  board:       "/board/",
-  recruiter:   "/recruiter/",
-  interviewer: "/interviewer/",
-  candidate:   "/candidate/",
+  super_admin: "/dashboard",
+  admin:       "/dashboard",
+  board:       "/dashboard",   // ID-scoped: dashboard/route.ts resolves /board/{id}/
+  recruiter:   "/dashboard",
+  interviewer: "/dashboard",
+  candidate:   "/dashboard",
 };

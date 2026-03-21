@@ -1,3 +1,5 @@
+// client/components/auth/reset-password-form.tsx
+
 'use client'
 
 import { useEffect, useState } from 'react'
@@ -11,6 +13,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { toast } from 'sonner'
 import { authService } from '@/services/auth.service'
+import { SectionSpinner } from '@/components/ui/spinner'
 import apiClient from '@/lib/api-client'
 import { QUERY_KEYS } from '@/constants'
 import type { AuthUser, UserRole } from '@/types'
@@ -111,11 +114,7 @@ export function ResetPasswordForm() {
   }
 
   if (token === null && !tokenError) {
-    return (
-      <div className="flex items-center justify-center py-24">
-        <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-      </div>
-    )
+    return <SectionSpinner message="Validating link…" />
   }
 
   if (tokenError) {
@@ -224,7 +223,7 @@ export function ResetPasswordForm() {
           className="w-full gap-2 gradient-brand text-white"
         >
           {submitting ? (
-            <div className="w-4 h-4 border-2 border-white/60 border-t-transparent rounded-full animate-spin" />
+            <div className="h-4 w-4 rounded-full border-2 border-white/30 border-t-white animate-spin" />
           ) : (
             <KeyRound className="w-4 h-4" />
           )}

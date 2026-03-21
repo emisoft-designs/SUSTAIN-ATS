@@ -6,7 +6,7 @@ import axios, {
   AxiosResponse,
   InternalAxiosRequestConfig,
 } from "axios";
-import { API_BASE_URL, AUTH_TOKEN_KEY, REFRESH_TOKEN_KEY, USER_KEY } from "@/constants";
+import { API_BASE_URL, AUTH_TOKEN_KEY, REFRESH_TOKEN_KEY, USER_KEY, USER_ID_KEY } from "@/constants";
 
 // Must match the cookie name in proxy.ts (ACCESS_TOKEN_COOKIE).
 const PROXY_COOKIE = process.env.NEXT_PUBLIC_ACCESS_TOKEN_COOKIE ?? "access_token";
@@ -153,23 +153,29 @@ class ApiClient {
   //                   redirect instantly to the correct role dashboard
 
   private syncCookies(): void {
-    if (typeof window === "undefined") return;
-    const token = localStorage.getItem(AUTH_TOKEN_KEY);
-    if (!token) return;
-    this.writeProxyCookie(token);
-    // Restore role cookie from stored user (covers page-reload case).
+    if (typeof window === "undefined") return
+    const token = localStorage.getItem(AUTH_TOKEN_KEY)
+    if (!token) return
+    this.writeProxyCookie(token)
     try {
-      const stored = localStorage.getItem(USER_KEY);
+      const stored = localStorage.getItem(USER_KEY)
       if (stored) {
-        const user = JSON.parse(stored) as { role?: string };
-        if (user.role) this.writeRoleCookie(user.role);
+        const user = JSON.parse(stored) as { role?: string; id?: string }
+        if (user.role) this.writeRoleCookie(user.role)
+        // Restore user_id cookie so /dashboard/route.ts can build the ID-scoped URL
+        if (user.id) this.writeUserCookie(user.id)
       }
-    } catch { /* malformed stored user — role cookie stays absent */ }
+    } catch { /* malformed stored user — cookies stay absent */ }
   }
 
   private writeProxyCookie(token: string): void {
     const secure = location.protocol === "https:" ? "; Secure" : "";
     document.cookie = `${PROXY_COOKIE}=${token}; path=/${secure}; SameSite=Lax`;
+  }
+
+  private writeUserCookie(id: string): void {
+    const secure = location.protocol === "https:" ? "; Secure" : ""
+    document.cookie = `user_id=${id}; path=/${secure}; SameSite=Lax`
   }
 
   private eraseProxyCookie(): void {
@@ -192,6 +198,14 @@ class ApiClient {
     if (typeof window !== "undefined") this.writeRoleCookie(role);
   }
 
+  
+  setUserId(id: string): void {
+    if (typeof window !== "undefined") {
+      localStorage.setItem(USER_ID_KEY, id)
+      this.writeUserCookie(id)
+    }
+  }
+
   setAccessToken(token: string): void {
     if (typeof window !== "undefined") {
       localStorage.setItem(AUTH_TOKEN_KEY, token);
@@ -199,20 +213,25 @@ class ApiClient {
     }
   }
 
+// In clearTokens(), add this line alongside where user_role is cleared:
+// document.cookie = 'user_id=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT'
+// localStorage.removeItem('sustain_user_id')
   setRefreshToken(token: string): void {
     if (typeof window !== "undefined") {
       localStorage.setItem(REFRESH_TOKEN_KEY, token);
     }
   }
 
-  clearTokens(): void {
-    if (typeof window !== "undefined") {
-      localStorage.removeItem(AUTH_TOKEN_KEY);
-      localStorage.removeItem(REFRESH_TOKEN_KEY);
-      this.eraseProxyCookie();
-      this.eraseRoleCookie();
-    }
+ clearTokens(): void {
+  if (typeof window !== "undefined") {
+    localStorage.removeItem(AUTH_TOKEN_KEY)
+    localStorage.removeItem(REFRESH_TOKEN_KEY)
+    localStorage.removeItem(USER_ID_KEY)
+    this.eraseProxyCookie()
+    this.eraseRoleCookie()
+    document.cookie = "user_id=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax"
   }
+}
 
   private normalizeError(error: AxiosError): {
     message: string;

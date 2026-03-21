@@ -1,3 +1,5 @@
+// client/components/auth/candidate-sign-up-form.tsx
+
 'use client'
 
 import { useState } from 'react'
@@ -149,7 +151,7 @@ export function CandidateSignUpForm() {
 
                 <Button type="submit" size="lg" disabled={isSubmitting} className="w-full gap-2">
                     {isSubmitting ? (
-                        <div className="w-4 h-4 border-2 border-primary-foreground border-t-transparent rounded-full animate-spin" />
+                        <div className="h-4 w-4 rounded-full border-2 border-primary-foreground/30 border-t-primary-foreground animate-spin" />
                     ) : (
                         <UserPlus className="w-4 h-4" />
                     )}

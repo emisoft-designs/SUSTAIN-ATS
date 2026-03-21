@@ -30,12 +30,24 @@ import { Button } from '@/components/ui/button'
 import { useAuth } from '@/hooks/use-auth'
 import { ROLE_ROUTES } from '@/constants'
 
+// Roles whose dashboard URLs contain the user ID as a path segment.
+const ID_SCOPED_ROLES = new Set(['candidate', 'recruiter', 'interviewer', 'admin', 'super_admin', 'board'])
+
 export function GlobalSearch() {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const router = useRouter()
   const { user } = useAuth()
-  const roleRoute = user ? (ROLE_ROUTES[user.role] ?? '/') : '/'
+
+  // Build the role-specific base path, including user ID for ID-scoped roles.
+  // e.g. candidate  → /candidate/abc123/
+  //      recruiter  → /recruiter/abc123/
+  //      admin      → /admin/
+  const roleRoute = user
+    ? ID_SCOPED_ROLES.has(user.role)
+      ? `/${user.role}/${user.id}/`
+      : (ROLE_ROUTES[user.role] ?? '/')
+    : '/'
 
   // Keyboard shortcut: Cmd+K / Ctrl+K
   useEffect(() => {

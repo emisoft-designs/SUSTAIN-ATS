@@ -1,3 +1,5 @@
+// client/components/auth/sign-up-options.tsx
+
 'use client'
 
 import Link from 'next/link'

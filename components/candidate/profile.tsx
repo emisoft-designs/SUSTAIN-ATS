@@ -1,3 +1,5 @@
+// client/components/candidate/profile.tsx
+
 'use client'
 
 import { useState, useEffect, useRef } from 'react'
@@ -271,8 +273,10 @@ export default function CandidateProfilePage() {
   // ── Save Profile ──────────────────────────────────────────────────────────
   const handleSave = () => {
     updateProfile.mutate(formData as any, {
-      onSuccess: () => {
+      onSuccess: async () => {
         setIsEditing(false)
+        // Revalidate cache before showing success so the displayed data is fresh.
+        await invalidateProfile()
         toast.success('Profile saved successfully')
       },
       onError: () => toast.error('Failed to save profile'),
@@ -508,6 +512,8 @@ export default function CandidateProfilePage() {
       {
         onSuccess: () => {
           setResumeUploadPct(100)
+          // Refresh profile to show new resume_url before the AI pipeline completes.
+          invalidateProfile()
           toast.success('CV uploaded — analyzing with AI…')
           startCVSocket()
         },
@@ -545,6 +551,7 @@ export default function CandidateProfilePage() {
       onSuccess: () => {
         setResumeUploadPct(0)
         resetCV()
+        invalidateProfile()
         toast.success('CV removed')
       },
       onError: () => toast.error('Failed to remove CV'),
@@ -553,7 +560,7 @@ export default function CandidateProfilePage() {
 
   const handleDeleteCL = () => {
     deleteCLMut.mutate(undefined, {
-      onSuccess: () => { setClUploadPct(0); toast.success('Cover letter removed') },
+      onSuccess: () => { setClUploadPct(0); invalidateProfile(); toast.success('Cover letter removed') },
       onError:   () => toast.error('Failed to remove cover letter'),
     })
   }
@@ -799,9 +806,10 @@ export default function CandidateProfilePage() {
                         <Eye className="w-2.5 h-2.5" />View
                       </Button>
                     </a>
-                    <a href={profile.resume_url} download>
+                    {/* Download the LLM-harmonized CV if available, otherwise the uploaded one */}
+                    <a href={(profile as any).harmonized_cv_url || profile.resume_url} download>
                       <Button size="sm" variant="outline" className="h-6 text-[10px] gap-1 px-2">
-                        <Download className="w-2.5 h-2.5" />Download
+                        <Download className="w-2.5 h-2.5" />{(profile as any).harmonized_cv_url ? 'Download CV' : 'Download'}
                       </Button>
                     </a>
                     <Button size="sm" variant="outline" className="h-6 text-[10px] gap-1 px-2"

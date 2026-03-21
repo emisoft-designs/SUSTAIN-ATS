@@ -1,6 +1,10 @@
+// client/components/candidate/offers.tsx
+
+
 'use client'
 
 import { useState } from 'react'
+import { useParams } from 'next/navigation'
 import { motion } from 'framer-motion'
 import {
   Trophy, Star, CheckCircle2, Clock, ClipboardList, Loader2,
@@ -21,6 +25,8 @@ import type { Application } from '@/types'
 
 // ── Offer Card ────────────────────────────────────────────────────────────────
 function OfferCard({ app, onView }: { app: Application; onView: () => void }) {
+  const params = useParams<{ id: string }>()
+  const candidateId = params?.id ?? ''
   const isHired   = app.stage === 'hired'
   const isOffer   = app.stage === 'offer'
 
@@ -95,7 +101,7 @@ function OfferCard({ app, onView }: { app: Application; onView: () => void }) {
               <ArrowRight className="w-3 h-3" />View Details
             </Button>
             <Button size="sm" variant="ghost" className="h-7 text-xs gap-1" asChild>
-              <a href="/candidate/messages"><Briefcase className="w-3 h-3" />Contact Recruiter</a>
+              <a href={`/candidate/${candidateId}/messages`}><Briefcase className="w-3 h-3" />Contact Recruiter</a>
             </Button>
           </div>
         </div>
@@ -106,6 +112,9 @@ function OfferCard({ app, onView }: { app: Application; onView: () => void }) {
 
 // ── Onboarding Task Item ──────────────────────────────────────────────────────
 function OnboardingTask({ task, onComplete }: { task: any; onComplete: () => void }) {
+  const params = useParams<{ id: string }>()
+  const candidateId = params?.id ?? ''
+
   const done    = task.status === 'completed'
   const blocked = task.status === 'blocked'
 
@@ -149,6 +158,9 @@ function OnboardingTask({ task, onComplete }: { task: any; onComplete: () => voi
 // ── Offer Details Dialog ──────────────────────────────────────────────────────
 function OfferDetailsDialog({ app, open, onClose }: { app: Application | null; open: boolean; onClose: () => void }) {
   if (!app) return null
+  const params = useParams<{ id: string }>()
+  const candidateId = params?.id ?? ''
+
   return (
     <Dialog open={open} onOpenChange={v => !v && onClose()}>
       <DialogContent className="sm:max-w-lg p-0">
@@ -184,7 +196,7 @@ function OfferDetailsDialog({ app, open, onClose }: { app: Application | null; o
             <Button variant="outline" className="flex-1">Close</Button>
           </DialogClose>
           <Button className="flex-1 gradient-brand text-white gap-2" asChild>
-            <a href="/candidate/messages"><Briefcase className="w-4 h-4" />Contact Recruiter</a>
+            <a href={`/candidate/${candidateId}/messages`}><Briefcase className="w-4 h-4" />Contact Recruiter</a>
           </Button>
         </div>
       </DialogContent>
@@ -194,6 +206,9 @@ function OfferDetailsDialog({ app, open, onClose }: { app: Application | null; o
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
 export default function CandidateOffersPage() {
+  const params = useParams<{ id: string }>()
+  const candidateId = params?.id ?? ''
+
   const [selectedOffer, setSelectedOffer] = useState<Application | null>(null)
 
   const { data: offerData, isLoading: offersLoading }        = useApplications({ stage: 'offer' })
@@ -203,7 +218,13 @@ export default function CandidateOffersPage() {
 
   const offers = offerData?.results ?? []
   const hired  = hiredData?.results ?? []
-  const allOfferStage = [...offers, ...hired]
+  // Deduplicate by id: an application moving from 'offer' → 'hired' can briefly
+  // appear in both separate query caches before they both revalidate, producing
+  // duplicate React keys.  Map preserves insertion order; hired entries win so
+  // the latest stage is always shown.
+  const allOfferStage = Array.from(
+    new Map([...offers, ...hired].map(app => [app.id, app])).values()
+  )
 
   const onboardingProcesses: any[] = (onboardingData as any)?.results ?? onboardingData ?? []
   const allTasks = onboardingProcesses.flatMap((p: any) => p.tasks ?? [])
@@ -271,7 +292,7 @@ export default function CandidateOffersPage() {
                   <p className="text-sm font-medium text-muted-foreground">No offers yet</p>
                   <p className="text-xs text-muted-foreground">Keep applying — your first offer is on the way!</p>
                   <Button size="sm" className="gradient-brand text-white mt-1 gap-2" asChild>
-                    <a href="/candidate/jobs"><Briefcase className="w-3.5 h-3.5" />Browse Jobs</a>
+                    <a href={`/candidate/${candidateId}/jobs`}><Briefcase className="w-3.5 h-3.5" />Browse Jobs</a>
                   </Button>
                 </div>
               ) : (

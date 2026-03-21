@@ -1,4 +1,5 @@
-// client/app/(candidate)/jobs/page.tsx
+// client/components/candidate/jobs.tsx
+
 'use client'
 
 import React, { useState, useMemo, useCallback } from 'react'

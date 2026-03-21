@@ -71,6 +71,18 @@ function ApplicationDetailDialog({
 
   const handleAdvance = () => {
     if (!nextStage) return
+
+    // Guard: interview stage — warn recruiter if no interview score has been
+    // recorded yet. Interviewers must submit their scores before the application
+    // is promoted to the offer stage.
+    if (app.stage === 'interview' && !app.interview_score) {
+      toast.warning(
+        'No interview score recorded yet. Ensure all interviewers have submitted their evaluations before advancing.',
+        { duration: 5000 },
+      )
+      return
+    }
+
     advanceStage.mutate(
       { id: app.id, payload: { next_stage: nextStage, notes } },
       {
@@ -191,35 +203,49 @@ function ApplicationDetailDialog({
 
         <DialogFooter className="px-6 py-4 border-t flex-col sm:flex-row gap-2">
           <div className="flex gap-2 flex-1">
+            {/* Reject is always available for any non-terminal stage */}
             <Button
               variant="outline"
               size="sm"
               className="gap-1 text-red-600 border-red-200 hover:bg-red-50"
               onClick={() => handleDecision('rejected')}
-              disabled={recruiterDecision.isPending}
+              disabled={recruiterDecision.isPending || app.stage === 'hired'}
             >
               <XCircle className="w-3.5 h-3.5" />Reject
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-1 text-amber-600 border-amber-200 hover:bg-amber-50"
-              onClick={() => handleDecision('shortlisted')}
-              disabled={recruiterDecision.isPending}
-            >
-              <Star className="w-3.5 h-3.5" />Shortlist
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-1 text-emerald-600 border-emerald-200 hover:bg-emerald-50"
-              onClick={() => handleDecision('approved')}
-              disabled={recruiterDecision.isPending}
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />Approve
-            </Button>
+
+            {/* Shortlist is meaningful during early screening stages */}
+            {!['offer', 'hired', 'rejected'].includes(app.stage) && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-1 text-amber-600 border-amber-200 hover:bg-amber-50"
+                onClick={() => handleDecision('shortlisted')}
+                disabled={recruiterDecision.isPending}
+              >
+                <Star className="w-3.5 h-3.5" />Shortlist
+              </Button>
+            )}
+
+            {/* Approve: at offer stage this advances to hired (recruiter decision
+                workflow). Hide at all earlier stages — use the advance button there. */}
+            {app.stage === 'offer' && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-1 text-emerald-600 border-emerald-200 hover:bg-emerald-50"
+                onClick={() => handleDecision('approved')}
+                disabled={recruiterDecision.isPending}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />Approve & Hire
+              </Button>
+            )}
           </div>
-          {nextStage && (
+
+          {/* Advance button — hidden at the offer stage because the offer→hired
+              transition must go through the recruiter decision (Approve & Hire).
+              This ensures onboarding is properly triggered via the /decide/ endpoint. */}
+          {nextStage && app.stage !== 'offer' && (
             <Button
               className="gradient-brand text-white gap-1"
               size="sm"

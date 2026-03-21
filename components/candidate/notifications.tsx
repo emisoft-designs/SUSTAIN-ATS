@@ -1,3 +1,5 @@
+// client/components/candidate/notifications.tsx
+
 'use client'
 
 import { useState } from 'react'

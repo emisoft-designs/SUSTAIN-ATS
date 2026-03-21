@@ -2,6 +2,7 @@
 'use client'
 
 import React from 'react'
+import { useParams } from 'next/navigation'
 import { motion } from 'framer-motion'
 import {
   Building, MapPin, Clock, MessageSquare, FileX,
@@ -336,6 +337,9 @@ interface ApplicationTimelineProps {
 }
 
 export function ApplicationTimeline({ applications, loading, onWithdraw }: ApplicationTimelineProps) {
+  const params = useParams<{ id: string }>()
+  const candidateId = params?.id ?? ''
+  
   const router = useRouter()
   const [detailApp, setDetailApp] = React.useState<Application | null>(null)
 
@@ -384,7 +388,7 @@ export function ApplicationTimeline({ applications, loading, onWithdraw }: Appli
           Start browsing jobs to find your next opportunity.
         </p>
         <Button className="gradient-brand text-white mt-2" asChild>
-          <a href="/candidate/jobs">Browse Jobs</a>
+          <a href="/candidate/${candidateId}/jobs">Browse Jobs</a>
         </Button>
       </div>
     )
@@ -543,7 +547,7 @@ export function ApplicationTimeline({ applications, loading, onWithdraw }: Appli
                         size="sm"
                         variant="ghost"
                         className="h-7 text-xs gap-1"
-                        onClick={() => router.push(`/candidate/messages?company=${encodeURIComponent((app as any).job_company ?? '')}`)}
+                        onClick={() => router.push(`/candidate/${candidateId}/messages?company=${encodeURIComponent((app as any).job_company ?? '')}`)}
                       >
                         <MessageSquare className="w-3 h-3" />Message
                       </Button>

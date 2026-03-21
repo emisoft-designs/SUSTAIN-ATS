@@ -47,8 +47,12 @@ const LABEL_MAP: Record<string, string> = {
 function useBreadcrumbs(): string[] {
   const pathname = usePathname() ?? ''
   const segments = pathname.split('/').filter(Boolean)
+  // Drop ID segments (UUIDs or numeric IDs) that have no human-readable label.
+  // e.g. /recruiter/abc123/jobs → ["Recruiter", "Job Posts"]
+  //      /candidate/abc123      → ["Candidate"]
   return segments
-    .map((s) => LABEL_MAP[s] ?? s)
+    .filter((s) => s in LABEL_MAP)
+    .map((s) => LABEL_MAP[s])
     .slice(-2)
 }
 

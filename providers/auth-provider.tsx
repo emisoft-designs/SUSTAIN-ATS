@@ -46,7 +46,7 @@ import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { authService } from "@/services/auth.service"
 import apiClient from "@/lib/api-client"
-import { AUTH_CONTEXT as AuthContext, QUERY_KEYS, ROLE_ROUTES, STALE_TIMES } from "@/constants"
+import { AUTH_CONTEXT as AuthContext, QUERY_KEYS, STALE_TIMES } from "@/constants"
 import type { AuthResponse, AuthUser, RegisterCredentials } from "@/types/auth.types"
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -88,9 +88,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             // 2. Persist user to localStorage for fast session restore on next load.
             authService.storeUser(data.user)
 
-            // 3. Write the role cookie so /dashboard/route.ts can redirect
+            // 3. Write role + ID cookies so /dashboard/route.ts can redirect
             //    server-side without needing to decode the JWT.
             apiClient.setUserRole(data.user.role)
+            apiClient.setUserId(data.user.id)
 
             // 4. Seed the React Query cache — avoids a redundant /me request.
             queryClient.setQueryData<AuthUser>(QUERY_KEYS.me, data.user)
@@ -98,9 +99,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             // 5. Notify user.
             toast.success(`Welcome back, ${data.user.first_name}!`)
 
-            // 6. Navigate to the role-appropriate dashboard.
-            const route = ROLE_ROUTES[data.user.role] ?? "/candidate/"
-            router.push(route)
+            // 6. Route through /dashboard — the server-side route handler reads
+            //    the user_role + user_id cookies and issues a 307 to the correct
+            //    role-scoped URL (e.g. /candidate/{id}/ or /recruiter/{id}/).
+            //    This avoids duplicating the ID-scoped URL-building logic here.
+            router.push("/dashboard")
         },
     })
 

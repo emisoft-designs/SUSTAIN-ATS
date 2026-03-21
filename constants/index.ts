@@ -39,6 +39,7 @@ export const API_BASE_URL =
 export const AUTH_TOKEN_KEY    = "sustain_access_token"
 export const REFRESH_TOKEN_KEY = "sustain_refresh_token"
 export const USER_KEY          = "sustain_user"
+export const USER_ID_KEY       = "sustain_user_id"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TanStack Query — key factory
@@ -340,77 +341,77 @@ export const PROFICIENCY_LABELS: Record<string, string> = {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const CANDIDATE_DASHBOARD_SIDENAV_ITEMS = [
-  { href: "/candidate",                  label: "Dashboard",        icon: LayoutDashboard },
-  { href: "/candidate/jobs",             label: "Browse Jobs",      icon: Search },
-  { href: "/candidate/applications",     label: "My Applications",  icon: ClipboardList },
-  { href: "/candidate/interviews",       label: "My Interviews",    icon: Calendar },
-  { href: "/candidate/messages",         label: "Messages",         icon: MessageSquare },
-  { href: "/candidate/offers",           label: "Offers & Onboarding", icon: Star },
-  
+  { href: "/candidate/[id]",                  label: "Dashboard",           icon: LayoutDashboard },
+  { href: "/candidate/[id]/jobs",             label: "Browse Jobs",         icon: Search },
+  { href: "/candidate/[id]/applications",     label: "My Applications",     icon: ClipboardList },
+  { href: "/candidate/[id]/interviews",       label: "My Interviews",       icon: Calendar },
+  { href: "/candidate/[id]/messages",         label: "Messages",            icon: MessageSquare },
+  { href: "/candidate/[id]/offers",           label: "Offers & Onboarding", icon: Star },
+
   // These below are not needed as they are already part of the User Nav
-  // { href: "/candidate/notifications",    label: "Notifications",    icon: Bell },
-  // { href: "/candidate/profile",      label: "Profile",         icon: User },
-  // { href: "/candidate/settings",     label: "Settings",        icon: Settings },
-  // { href: "/candidate/help",         label: "Get Help",        icon: HelpCircle },
+  // { href: "/candidate/[id]/notifications",  label: "Notifications",    icon: Bell },
+  // { href: "/candidate/[id]/profile",        label: "Profile",          icon: User },
+  // { href: "/candidate/[id]/settings",       label: "Settings",         icon: Settings },
+  // { href: "/candidate/[id]/help",           label: "Get Help",         icon: HelpCircle },
 ] as const
 
 export const RECRUITER_DASHBOARD_SIDENAV_ITEMS = [
-  { href: "/recruiter",              label: "Dashboard",    icon: LayoutDashboard },
-  { href: "/recruiter/jobs",         label: "Job Posts",    icon: Briefcase },
-  { href: "/recruiter/candidates",   label: "Candidates",   icon: Users },
-  { href: "/recruiter/applications", label: "Applications", icon: ClipboardList },
-  { href: "/recruiter/interviews",   label: "Interviews",   icon: Calendar },
-  { href: "/recruiter/messages",     label: "Messages",     icon: MessageSquare },
-  { href: "/recruiter/analytics",    label: "Analytics",    icon: BarChart3 },
-    // These below are not needed as they are already part of the User Nav
-  // { href: "/recruiter/profile",      label: "Profile",      icon: User },
-  // { href: "/recruiter/settings",     label: "Settings",     icon: Settings },
-  // { href: "/recruiter/help",         label: "Get Help",     icon: HelpCircle },
+  { href: "/recruiter/[id]",              label: "Dashboard",    icon: LayoutDashboard },
+  { href: "/recruiter/[id]/jobs",         label: "Job Posts",    icon: Briefcase },
+  { href: "/recruiter/[id]/candidates",   label: "Candidates",   icon: Users },
+  { href: "/recruiter/[id]/applications", label: "Applications", icon: ClipboardList },
+  { href: "/recruiter/[id]/interviews",   label: "Interviews",   icon: Calendar },
+  { href: "/recruiter/[id]/messages",     label: "Messages",     icon: MessageSquare },
+  { href: "/recruiter/[id]/analytics",    label: "Analytics",    icon: BarChart3 },
+  // These below are not needed as they are already part of the User Nav
+  // { href: "/recruiter/[id]/profile",    label: "Profile",      icon: User },
+  // { href: "/recruiter/[id]/settings",   label: "Settings",     icon: Settings },
+  // { href: "/recruiter/[id]/help",       label: "Get Help",     icon: HelpCircle },
 ] as const
 
 export const INTERVIEWER_DASHBOARD_SIDENAV_ITEMS = [
-  { href: "/interviewer",              label: "Dashboard",          icon: LayoutDashboard },
-  { href: "/interviewer/interviews",   label: "My Interviews",      icon: Calendar },
-  { href: "/interviewer/candidates",   label: "Candidate Profiles", icon: Users },
-  { href: "/interviewer/assessments",  label: "Assessments",        icon: ClipboardList },
-  { href: "/interviewer/feedback",     label: "Feedback & Scores",  icon: Star },
-  { href: "/interviewer/companies",    label: "Firms & Companies",  icon: Building2 },
-  { href: "/interviewer/reports",      label: "Reports",            icon: FileText },
-  { href: "/interviewer/ai-assistant", label: "AI Assistant",       icon: Sparkles },
-  { href: "/interviewer/calendar",     label: "Calendar",           icon: CalendarDays },
-  { href: "/interviewer/profile",      label: "My Profile",         icon: User },
+  { href: "/interviewer/[id]",               label: "Dashboard",          icon: LayoutDashboard },
+  { href: "/interviewer/[id]/interviews",    label: "My Interviews",      icon: Calendar },
+  { href: "/interviewer/[id]/candidates",    label: "Candidate Profiles", icon: Users },
+  { href: "/interviewer/[id]/assessments",   label: "Assessments",        icon: ClipboardList },
+  { href: "/interviewer/[id]/feedback",      label: "Feedback & Scores",  icon: Star },
+  { href: "/interviewer/[id]/companies",     label: "Firms & Companies",  icon: Building2 },
+  { href: "/interviewer/[id]/reports",       label: "Reports",            icon: FileText },
+  { href: "/interviewer/[id]/ai-assistant",  label: "AI Assistant",       icon: Sparkles },
+  { href: "/interviewer/[id]/calendar",      label: "Calendar",           icon: CalendarDays },
+  { href: "/interviewer/[id]/profile",       label: "My Profile",         icon: User },
   // These below are not needed as they are already part of the User Nav
-  // { href: "/interviewer/settings",    label: "Settings",           icon: Settings },
-  // { href: "/interviewer/help",        label: "Get Help",           icon: HelpCircle },
+  // { href: "/interviewer/[id]/settings",    label: "Settings",           icon: Settings },
+  // { href: "/interviewer/[id]/help",        label: "Get Help",           icon: HelpCircle },
 ] as const
 
 export const ADMIN_DASHBOARD_SIDENAV_ITEMS = [
-  { href: "/admin",                          label: "Dashboard",          icon: LayoutDashboard },
-  { href: "/admin/users",                    label: "Users",              icon: Users },
-  { href: "/admin/jobs",                     label: "Jobs",               icon: Briefcase },
-  { href: "/admin/applications",             label: "Applications",       icon: ClipboardList },
-  { href: "/admin/interviewer-companies",    label: "Interviewer Firms",  icon: Building2 },
-  { href: "/admin/analytics",               label: "Analytics",          icon: BarChart3 },
-  { href: "/admin/audit-logs",              label: "Audit Logs",         icon: Shield },
-  { href: "/admin/notifications",           label: "Notifications",      icon: Bell },
-  { href: "/admin/email",                   label: "Email",              icon: MessageSquare },
-  { href: "/admin/system-config",           label: "System Config",      icon: Settings },
-   // These below are not needed as they are already part of the User Nav
-  // { href: "/admin/help",          label: "Get Help",     icon: HelpCircle },
+  { href: "/admin/[id]",                          label: "Dashboard",          icon: LayoutDashboard },
+  { href: "/admin/[id]/users",                    label: "Users",              icon: Users },
+  { href: "/admin/[id]/jobs",                     label: "Jobs",               icon: Briefcase },
+  { href: "/admin/[id]/applications",             label: "Applications",       icon: ClipboardList },
+  { href: "/admin/[id]/interviewer-companies",    label: "Interviewer Firms",  icon: Building2 },
+  { href: "/admin/[id]/analytics",                label: "Analytics",          icon: BarChart3 },
+  { href: "/admin/[id]/audit-logs",               label: "Audit Logs",         icon: Shield },
+  { href: "/admin/[id]/notifications",            label: "Notifications",      icon: Bell },
+  { href: "/admin/[id]/email",                    label: "Email",              icon: MessageSquare },
+  { href: "/admin/[id]/system-config",            label: "System Config",      icon: Settings },
+  // These below are not needed as they are already part of the User Nav
+  // { href: "/admin/[id]/help",          label: "Get Help",     icon: HelpCircle },
 ] as const
 
 export const BOARD_DASHBOARD_SIDENAV_ITEMS = [
-  { href: "/board",                       label: "Dashboard",             icon: LayoutDashboard },
-  { href: "/board/jobs",                  label: "Jobs Overview",         icon: Briefcase },
-  { href: "/board/hiring-metrics",        label: "Hiring Metrics",        icon: TrendingUp },
-  { href: "/board/workforce",             label: "Workforce",             icon: Building2 },
-  { href: "/board/diversity",             label: "Diversity & Inclusion", icon: Globe },
-  { href: "/board/financial-impact",      label: "Financial Impact",      icon: DollarSign },
-  { href: "/board/recruiter-performance", label: "Recruiter Performance", icon: Star },
-  { href: "/board/reports",               label: "Board Reports",         icon: FileText },
-    // These below are not needed as they are already part of the User Nav
-  // { href: "/board/settings",              label: "Settings",              icon: Settings },
-  // { href: "/board/help",                  label: "Get Help",              icon: HelpCircle },
+  { href: "/board/[id]",                       label: "Dashboard",             icon: LayoutDashboard },
+  { href: "/board/[id]/jobs-overview",         label: "Jobs Overview",         icon: Briefcase },
+  { href: "/board/[id]/hiring-metrics",        label: "Hiring Metrics",        icon: TrendingUp },
+  { href: "/board/[id]/workforce",             label: "Workforce",             icon: Building2 },
+  { href: "/board/[id]/diversity",             label: "Diversity & Inclusion", icon: Globe },
+  { href: "/board/[id]/financial-impact",      label: "Financial Impact",      icon: DollarSign },
+  { href: "/board/[id]/recruiter-performance", label: "Recruiter Performance", icon: Star },
+  { href: "/board/[id]/board-reports",         label: "Board Reports",         icon: FileText },
+  // These below are not needed as they are already part of the User Nav
+  // { href: "/board/[id]/settings",            label: "Settings",              icon: Settings },
+  // { href: "/board/[id]/help",                label: "Get Help",              icon: HelpCircle },
 ] as const
 
 

@@ -1,6 +1,7 @@
+// client/components/auth/sign-in-form.tsx
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -11,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { toast } from 'sonner'
 import { authService } from '@/services/auth.service'
+import { SectionSpinner } from '@/components/ui/spinner'
 
 const loginSchema = z.object({
     email:    z.string().email('Please enter a valid email'),
@@ -30,6 +32,9 @@ export function SignInForm() {
     const [forgotMode, setForgotMode]       = useState(false)
     const [resetSent, setResetSent]         = useState(false)
     const [resetLoading, setResetLoading]   = useState(false)
+    const [mounted, setMounted]             = useState(false)
+
+    useEffect(() => { setMounted(true) }, [])
 
     const {
         register,
@@ -84,12 +89,11 @@ export function SignInForm() {
         }
     }
 
-    if (authLoading) {
-        return (
-            <div className="flex items-center justify-center py-24">
-                <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-            </div>
-        )
+    // Guard: only show auth-loading spinner after mount to prevent SSR/client mismatch.
+    // Server always renders the form; spinner only appears if auth is still loading
+    // on the client after hydration.
+    if (mounted && authLoading) {
+        return <SectionSpinner message="Checking session…" />
     }
 
     /* ── Forgot-password view ──────────────────────────────────────── */
@@ -148,7 +152,7 @@ export function SignInForm() {
 
                             <Button type="submit" size="lg" disabled={resetLoading} className="w-full gap-2">
                                 {resetLoading ? (
-                                    <div className="w-4 h-4 border-2 border-primary-foreground border-t-transparent rounded-full animate-spin" />
+                                    <div className="h-4 w-4 rounded-full border-2 border-primary-foreground/30 border-t-primary-foreground animate-spin" />
                                 ) : (
                                     <Mail className="w-4 h-4" />
                                 )}
@@ -226,7 +230,7 @@ export function SignInForm() {
 
                 <Button type="submit" size="lg" disabled={isSubmitting} className="w-full gap-2">
                     {isSubmitting ? (
-                        <div className="w-4 h-4 border-2 border-primary-foreground border-t-transparent rounded-full animate-spin" />
+                        <div className="h-4 w-4 rounded-full border-2 border-primary-foreground/30 border-t-primary-foreground animate-spin" />
                     ) : (
                         <LogIn className="w-4 h-4" />
                     )}

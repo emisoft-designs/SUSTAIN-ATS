@@ -20,7 +20,7 @@ import {
 import { useAuth } from "@/hooks"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
-import { Loader2 } from "lucide-react"
+import { InlineSpinner } from "@/components/ui/spinner"
 
 import { ROLE_MENU, ROLE_ROUTES } from "@/constants"
 
@@ -28,7 +28,14 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const { user, isAuthenticated, isLoading, logout } = useAuth()
   const router = useRouter()
 
-  const route = user ? ROLE_ROUTES[user.role] : undefined
+  // ID-scoped roles embed the user ID in the URL path.
+  // Only board uses a flat prefix without an ID segment.
+  const ID_SCOPED_ROLES = new Set(["candidate", "recruiter", "interviewer", "admin", "super_admin", "board"])
+  const route = user
+    ? ID_SCOPED_ROLES.has(user.role)
+      ? `/${user.role}/${user.id}/`
+      : ROLE_ROUTES[user.role]
+    : undefined
 
   const userData = {
     first_name: user?.first_name,
@@ -44,6 +51,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const menu = React.useMemo(() => {
     if (!user) return []
     return ROLE_MENU[user.role].map((item) => ({
+      userid: user.id,
       title: item.label,
       url: item.href,
       icon: item.icon,
@@ -60,7 +68,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   if (isLoading) {
     return (
       <div className="flex items-center justify-center p-4">
-        <Loader2 size={16} className="animate-spin text-muted-foreground" />
+        <InlineSpinner size="sm" />
       </div>
     )
   }

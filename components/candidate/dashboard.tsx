@@ -1,7 +1,9 @@
 // src/components/candidate/dashboard.tsx
 'use client'
 
-import React, { useMemo } from 'react'
+import { useParams } from 'next/navigation'
+import React, { useMemo, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Briefcase, Clock, Calendar, Star,
@@ -21,6 +23,13 @@ import {
   useMyProfile, useCandidateDashboard,
   useApplications, useLiveInterviews, useMyRecommendedJobs, useAuth
 } from '@/hooks'
+
+// ── Types ──────────────────────────────────────────────────────────────────────
+
+interface DashboardProps {
+  /** The [id] segment from the URL — passed down from the page.tsx Server Component. */
+  params: { id: string }
+}
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 function getGreeting(): string {
@@ -46,16 +55,17 @@ function calcCompletionPct(profile: any): number {
 
 // ── Profile Completion Banner ──────────────────────────────────────────────────
 function ProfileCompletionBanner({ profile }: { profile: any }) {
+  const params = useParams<{ id: string }>()
   const pct = calcCompletionPct(profile)
   if (pct >= 100) return null
 
   const items = [
     { label: 'Professional summary', done: !!profile.bio },
-    { label: 'Headline', done: !!profile.headline },
-    { label: 'Add work experience', done: (profile.experiences ?? []).length > 0 },
-    { label: 'Upload CV/Resume', done: !!profile.resume_url },
-    { label: 'Add skills', done: (profile.skills ?? []).length > 0 },
-    { label: 'Complete education', done: (profile.education ?? []).length > 0 },
+    { label: 'Headline',             done: !!profile.headline },
+    { label: 'Add work experience',  done: (profile.experiences ?? []).length > 0 },
+    { label: 'Upload CV/Resume',     done: !!profile.resume_url },
+    { label: 'Add skills',           done: (profile.skills     ?? []).length > 0 },
+    { label: 'Complete education',   done: (profile.education  ?? []).length > 0 },
   ]
 
   return (
@@ -77,7 +87,7 @@ function ProfileCompletionBanner({ profile }: { profile: any }) {
               </p>
             </div>
             <Button size="sm" className="gradient-brand text-white shrink-0" asChild>
-              <a href="/candidate/profile">Complete Now</a>
+              <a href={`/candidate/${params?.id}/profile`}>Complete Now</a>
             </Button>
           </div>
           <Progress value={pct} className="h-2 mb-3" />
@@ -91,7 +101,7 @@ function ProfileCompletionBanner({ profile }: { profile: any }) {
               >
                 {item.done
                   ? <CheckCircle2 className="w-3 h-3 text-emerald-500 shrink-0" />
-                  : <AlertCircle className="w-3 h-3 text-amber-500 shrink-0" />
+                  : <AlertCircle  className="w-3 h-3 text-amber-500 shrink-0" />
                 }
                 {item.label}
               </div>
@@ -114,8 +124,34 @@ const fadeUp: any = {
 }
 
 // ── Main Dashboard ────────────────────────────────────────────────────────────
-export default function CandidateDashboardPage() {
-  const { user } = useAuth()
+export default function CandidateDashboard({ params }: DashboardProps) {
+  const router = useRouter()
+  const { user, isLoading: authLoading } = useAuth()
+
+  // ── Client-side ID guard ────────────────────────────────────────────────────
+  // The server page.tsx already checked the role cookie.  This second check
+  // catches the case where a candidate manually types /candidate/<other-id>
+  // while logged in as a different candidate.
+  //
+  // We wait until auth is resolved before comparing so we don't redirect
+  // during the initial loading flash (user is null for ~1 render before the
+  // /me response arrives).
+  //
+  // Redirect target: the correct canonical URL for this user, not sign-in,
+  // because the user IS authenticated — just at the wrong ID.
+  useEffect(() => {
+    if (authLoading) return
+    if (!user) {
+      router.replace('/sign-in')
+      return
+    }
+    if (user.id !== params.id) {
+      // Redirect to the same page but with the correct user ID.
+      // This also self-corrects stale bookmarks or copy-pasted links.
+      router.replace(`/candidate/${user.id}`)
+    }
+  }, [user, authLoading, params.id, router])
+
   const { data: profile, isLoading: profileLoading } = useMyProfile()
   const { data: analytics, isLoading: analyticsLoading } = useCandidateDashboard()
   const { data: applicationsData, isLoading: appsLoading } = useApplications()
@@ -123,11 +159,10 @@ export default function CandidateDashboardPage() {
   const { data: rawRecommendedJobs, isLoading: jobsLoading } = useMyRecommendedJobs()
 
   const recommendedJobs = rawRecommendedJobs ?? []
-
-  const applications = applicationsData?.results ?? []
-  const interviews   = interviewsData?.results ?? []
-  const firstName    = user?.first_name ?? 'there'
-  const greeting     = getGreeting()
+  const applications    = applicationsData?.results ?? []
+  const interviews      = interviewsData?.results   ?? []
+  const firstName       = user?.first_name ?? 'there'
+  const greeting        = getGreeting()
 
   // Derive stage counts from applications list as reliable fallback
   const stageCounts = useMemo(() => {
@@ -145,42 +180,48 @@ export default function CandidateDashboardPage() {
 
   const stats = [
     {
-      label: 'Total Applications',
-      value: String(totalApplications),
-      change: totalApplications > 0 ? `${totalApplications} submitted` : 'None yet',
-      trend: totalApplications > 0 ? 'up' as const : 'neutral' as const,
-      icon: Briefcase,
+      label:      'Total Applications',
+      value:      String(totalApplications),
+      change:     totalApplications > 0 ? `${totalApplications} submitted` : 'None yet',
+      trend:      totalApplications > 0 ? 'up' as const : 'neutral' as const,
+      icon:       Briefcase,
       colorClass: 'text-blue-600',
-      bgClass: 'bg-blue-50 dark:bg-blue-950',
+      bgClass:    'bg-blue-50 dark:bg-blue-950',
     },
     {
-      label: 'In Review',
-      value: String(inReview),
-      change: inReview > 0 ? 'Awaiting response' : 'None in review',
-      trend: 'neutral' as const,
-      icon: Clock,
+      label:      'In Review',
+      value:      String(inReview),
+      change:     inReview > 0 ? 'Awaiting response' : 'None in review',
+      trend:      'neutral' as const,
+      icon:       Clock,
       colorClass: 'text-amber-600',
-      bgClass: 'bg-amber-50 dark:bg-amber-950',
+      bgClass:    'bg-amber-50 dark:bg-amber-950',
     },
     {
-      label: 'Interviews',
-      value: String(interviewCt),
-      change: interviewCt > 0 ? 'Scheduled' : 'None scheduled',
-      trend: interviewCt > 0 ? 'up' as const : 'neutral' as const,
-      icon: Calendar,
+      label:      'Interviews',
+      value:      String(interviewCt),
+      change:     interviewCt > 0 ? 'Scheduled' : 'None scheduled',
+      trend:      interviewCt > 0 ? 'up' as const : 'neutral' as const,
+      icon:       Calendar,
       colorClass: 'text-emerald-600',
-      bgClass: 'bg-emerald-50 dark:bg-emerald-950',
+      bgClass:    'bg-emerald-50 dark:bg-emerald-950',
     },
     {
-      label: 'Offers',
-      value: String(offerCt),
-      change: offerCt > 0 ? 'Pending decision' : 'Keep applying!',
-      trend: offerCt > 0 ? 'up' as const : 'neutral' as const,
-      icon: Star,
+      label:      'Offers',
+      value:      String(offerCt),
+      change:     offerCt > 0 ? 'Pending decision' : 'Keep applying!',
+      trend:      offerCt > 0 ? 'up' as const : 'neutral' as const,
+      icon:       Star,
       colorClass: 'text-violet-600',
-      bgClass: 'bg-violet-50 dark:bg-violet-950',
+      bgClass:    'bg-violet-50 dark:bg-violet-950',
     },
   ]
+
+  // Render nothing (not a spinner) while the redirect is in-flight so the
+  // wrong user's data is never briefly visible on screen.
+  if (authLoading || (!authLoading && user && user.id !== params.id)) {
+    return null
+  }
 
   return (
     <main className="flex flex-col gap-6 p-4 md:p-6 max-w-7xl mx-auto w-full">
@@ -201,7 +242,7 @@ export default function CandidateDashboardPage() {
           </p>
         </div>
         <Button className="gradient-brand text-white shadow-sm gap-2" asChild>
-          <a href="/candidate/jobs">
+          <a href={`/candidate/${params.id}/jobs`}>
             <Sparkles className="w-4 h-4" />
             Browse Jobs
           </a>
@@ -232,6 +273,7 @@ export default function CandidateDashboardPage() {
 
       {/* Main grid: Applications + Interviews/Steps */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
         {/* Left: Applications Timeline */}
         <motion.div
           className="lg:col-span-2 space-y-6"
@@ -259,6 +301,7 @@ export default function CandidateDashboardPage() {
           <InterviewSchedule interviews={interviews.slice(0, 3)} />
           <NextSteps profile={profile} />
         </motion.div>
+
       </div>
     </main>
   )

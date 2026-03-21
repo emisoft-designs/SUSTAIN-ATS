@@ -24,7 +24,7 @@ export default function Navbar() {
   }, []);
 
   const handleDashboardRedirect = () => {
-    const route = user ? (ROLE_ROUTES[user.role] ?? "/candidate/") : "/sign-in";
+    const route = user ? (ROLE_ROUTES[user.role] ?? "/candidate/${user.id}") : "/sign-in";
     router.push(route);
   };
 
