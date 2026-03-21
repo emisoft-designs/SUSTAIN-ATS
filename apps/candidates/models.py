@@ -36,10 +36,17 @@ class CandidateProfile(BaseModel):
     total_experience_years = models.PositiveIntegerField(default=0)
     resume_url             = models.URLField(blank=True)
     cover_letter_url       = models.URLField(blank=True)
+    # LLM-generated harmonized CV (ATS-optimized, rebuilt from profile data).
+    # Set by the generate_harmonized_cv Celery task after upload or profile save.
+    harmonized_cv_url      = models.URLField(blank=True)
 
     # ── AI ────────────────────────────────────────────────────────────────────
     embedding            = VectorField(dimensions=EMBEDDING_DIM, null=True, blank=True)
     embedding_updated_at = models.DateTimeField(null=True, blank=True)
+    # Stamped by compute_matches_for_candidate when the pipeline completes.
+    # recompute_stale_matches compares this to embedding_updated_at to skip
+    # profiles whose matches are already fresh.
+    matches_computed_at  = models.DateTimeField(null=True, blank=True)
 
     profile_completed  = models.BooleanField(default=False)
     is_open_to_work    = models.BooleanField(default=True)

@@ -6,19 +6,21 @@
 # What this does:
 #   - Mounts your local source into the container so edits are live immediately
 #   - Preserves the container's .venv (anonymous volume shadows the bind mount)
-#   - Switches web to Django's runserver (auto-reloads on file save)
-#   - Celery/beat pick up code changes on restart (watchmedo not needed for beat)
+#   - Switches web to Daphne (ASGI) + watchmedo auto-reload instead of runserver
+#     → Full WebSocket support (ws/cv-processing/, ws/notifications/, etc.)
+#     → Auto-restarts on any .py file change, same DX as runserver
+#   - Celery/beat pick up code changes on restart
 #   - Re-exposes port 8000 for direct access (bypass nginx during debugging)
 #
 # Access in dev:
 #   http://localhost/      → via nginx (same as prod/K8s flow)
-#   http://localhost:8000/ → direct to Django runserver (bypass nginx)
+#   http://localhost:8000/ → direct to Daphne (bypass nginx)
 
 services:
 
   web:
-    entrypoint: ["python", "manage.py"]
-    command: ["runserver", "0.0.0.0:8000"]
+    entrypoint: ["python", "manage.py", "start"]
+    command: ["dev"]
     ports:
       - "8000:8000"             # direct access for dev debugging
     volumes:
@@ -28,7 +30,7 @@ services:
       - /app/.cache             # keep pre-downloaded HF model from image
     environment:
       DEBUG: "True"
-    # Give runserver time to wait for DB (up to 30s) + Django startup
+    # Daphne + migration startup: allow up to 90s
     healthcheck:
       start_period: 90s
 

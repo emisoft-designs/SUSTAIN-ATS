@@ -237,9 +237,18 @@ def process_cv_with_llm(self, user_id: str, file_url: str):
             _cv_progress(user_id, 0, 'error', 'Downloaded file is empty.')
             return
 
-        _cv_progress(user_id, 25, 'analyzing', 'AI is reading your CV...')
+        _cv_progress(user_id, 20, 'analyzing', 'Loading your CV...')
 
-        extracted = _extract_cv_with_gemini(file_bytes)
+        try:
+            profile = candidate.candidate_profile
+        except Exception:
+            _cv_progress(user_id, 0, 'error',
+                         'Profile not found. Please create a profile first.')
+            return
+
+        _cv_progress(user_id, 35, 'analyzing', 'AI is reading your CV...')
+
+        extracted = _extract_cv_with_llm(file_bytes, profile)
 
         if not extracted:
             _cv_progress(user_id, 0, 'error',
@@ -249,20 +258,21 @@ def process_cv_with_llm(self, user_id: str, file_url: str):
 
         _cv_progress(user_id, 65, 'populating', 'Updating your profile...')
 
-        try:
-            profile = candidate.candidate_profile
-        except Exception:
-            _cv_progress(user_id, 0, 'error',
-                         'Profile not found. Please create a profile first.')
-            return
-
         _populate_profile_from_cv(profile, extracted)
 
-        _cv_progress(user_id, 88, 'finalizing', 'Generating match scores...')
+        _cv_progress(user_id, 88, 'finalizing', 'Finalizing your profile...')
 
         try:
             from apps.matching.tasks import generate_candidate_embedding
             generate_candidate_embedding.delay(str(profile.id))
+        except Exception:
+            pass
+
+        # Generate harmonized CV now that the profile is fully populated from the CV.
+        # This is intentionally done here (not in the view) so the harmonized CV
+        # reflects the newly extracted skills, experiences, and education.
+        try:
+            generate_harmonized_cv.delay(user_id)
         except Exception:
             pass
 
@@ -304,64 +314,174 @@ def _cv_progress(user_id: str, progress: int, step: str, message: str):
         logger.warning(f"_cv_progress: failed to push WS event: {exc}")
 
 
+# ── CV text extraction ────────────────────────────────────────────────────────
+
+def _extract_text_from_cv(file_bytes: bytes, mime_type: str) -> str:
+    """
+    Write file_bytes to a temp file and use the appropriate langchain document
+    loader to extract plain text.
+
+    PDF  → PyPDFLoader   (pypdf backend, already in pyproject.toml)
+    DOCX → Docx2txtLoader (docx2txt backend, already in pyproject.toml)
+
+    Returns concatenated page text, or '' on failure (e.g. scanned image PDF).
+    """
+    import os
+    import tempfile
+
+    if 'pdf' in mime_type:
+        ext = '.pdf'
+    elif 'openxmlformats' in mime_type or 'msword' in mime_type or 'docx' in mime_type:
+        ext = '.docx'
+    else:
+        ext = '.pdf'  # best-effort fallback
+
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
+            tmp.write(file_bytes)
+            tmp_path = tmp.name
+
+        if ext == '.pdf':
+            from langchain_community.document_loaders import PyPDFLoader
+            loader = PyPDFLoader(tmp_path)
+        else:
+            from langchain_community.document_loaders import Docx2txtLoader
+            loader = Docx2txtLoader(tmp_path)
+
+        docs = loader.load()
+        return '\n'.join(doc.page_content for doc in docs).strip()
+
+    except Exception as exc:
+        logger.warning(f"_extract_text_from_cv ({mime_type}): {exc}")
+        return ''
+    finally:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def _build_current_profile_state(profile) -> str:
+    """
+    Serialise the candidate's existing profile into a compact text summary so
+    the LLM knows what data is already present and can avoid re-extracting it.
+    """
+    lines = []
+
+    for field in ('headline', 'bio', 'phone', 'location', 'website', 'github', 'linkedin'):
+        val = getattr(profile, field, '')
+        if val:
+            lines.append(f"{field}: {val}")
+
+    skills = list(profile.skills.select_related('skill').values_list('skill__name', flat=True))
+    if skills:
+        lines.append(f"existing_skills: {', '.join(skills)}")
+
+    exps = list(profile.experiences.values('title', 'company', 'start_date', 'end_date', 'current'))
+    if exps:
+        exp_lines = [
+            f"  - {e['title']} at {e['company']} "
+            f"({'present' if e['current'] else (str(e['end_date'])[:4] if e['end_date'] else '?')})"
+            for e in exps
+        ]
+        lines.append("existing_experiences:\n" + "\n".join(exp_lines))
+
+    edus = list(profile.education.values('school', 'degree', 'start_year', 'end_year'))
+    if edus:
+        edu_lines = [
+            f"  - {e['degree']} at {e['school']} ({e['start_year']}–{e['end_year'] or 'present'})"
+            for e in edus
+        ]
+        lines.append("existing_education:\n" + "\n".join(edu_lines))
+
+    certs = list(profile.certifications.values_list('name', flat=True))
+    if certs:
+        lines.append(f"existing_certifications: {', '.join(certs)}")
+
+    langs = list(profile.languages.values_list('language', flat=True))
+    if langs:
+        lines.append(f"existing_languages: {', '.join(langs)}")
+
+    return '\n'.join(lines) if lines else '(no existing profile data)'
+
+
 # ── LLM extraction ────────────────────────────────────────────────────────────
 
-def _extract_cv_with_gemini(file_bytes: bytes) -> dict:
+def _extract_cv_with_llm(file_bytes: bytes, profile) -> dict:
     """
-    Send the CV bytes to Google Gemini for structured data extraction.
-    Uses langchain-google-genai (installed) for multimodal document understanding.
+    Extract structured profile data from a CV document.
+
+    Steps:
+      1. Parse the file to plain text via PyPDFLoader or Docx2txtLoader.
+      2. Snapshot the candidate's existing profile so the LLM can skip
+         data that is already present and avoid creating duplicates.
+      3. Ask the LLM (settings.LLM_MODEL) to return a JSON patch
+         conforming to the profile schema.
+
+    Returns an empty dict if text extraction fails (e.g. scanned PDF
+    with no embedded text), so the caller can surface a clear error.
     """
-    import base64
     import json
     import filetype as ft
+    from langchain_core.messages import HumanMessage
+    from django.conf import settings
+
+    kind      = ft.guess(file_bytes)
+    mime_type = kind.mime if kind else 'application/pdf'
+
+    # Step 1: extract plain text
+    cv_text = _extract_text_from_cv(file_bytes, mime_type)
+    if not cv_text:
+        logger.error(
+            "_extract_cv_with_llm: text extraction returned empty — "
+            "possibly a scanned/image-only PDF."
+        )
+        return {}
+
+    # Step 2: existing profile snapshot
+    current_state = _build_current_profile_state(profile)
+
+    # Step 3: build prompt and call LLM
+    schema_example = (
+        '{"profile":{"headline":null,"bio":null,"phone":null,"location":null,'
+        '"website":null,"github":null,"linkedin":null},'
+        '"skills":[{"skill_name":"Python","level":"advanced","years_experience":3}],'
+        '"experiences":[{"title":"Engineer","company":"ACME","location":"Lagos",'
+        '"start_date":"2021-01-01","end_date":null,"current":true,"description":"..."}],'
+        '"education":[{"school":"MIT","degree":"B.Sc Computer Science",'
+        '"field_of_study":"CS","start_year":2017,"end_year":2021,"description":""}],'
+        '"certifications":[{"name":"AWS SAA","issuer":"Amazon","year":2022}],'
+        '"languages":[{"language":"English","proficiency":"native"}]}'
+    )
+
+    prompt = (
+        "You are an expert CV parser and profile enrichment specialist.\n\n"
+        "EXISTING PROFILE (already populated — do NOT duplicate these):\n"
+        f"{current_state}\n\n"
+        "CV TEXT:\n"
+        f"{cv_text}\n\n"
+        "STRICT RULES:\n"
+        "- Extract ONLY what is explicitly stated in the CV. Never invent or infer.\n"
+        "- Rephrase descriptions professionally but add NO new facts.\n"
+        "- For profile scalar fields already present above: use null unless the CV "
+        "provides clearly more complete information.\n"
+        "- For list items (skills, experiences, education, certifications, languages): "
+        "omit any that already appear in the existing profile lists above.\n"
+        "- Dates: use YYYY-MM-DD. If only a year is given, use YYYY-01-01.\n"
+        "- Include only clearly named technical/professional skills.\n"
+        "- Null for any field not found in the CV.\n\n"
+        "Return ONLY a valid JSON object, NO markdown, matching this schema:\n"
+        + schema_example
+    )
 
     try:
-        from langchain_google_genai import ChatGoogleGenerativeAI
-        from langchain_core.messages import HumanMessage
-        from django.conf import settings
+        from langchain.chat_models import init_chat_model
 
-        kind      = ft.guess(file_bytes)
-        mime_type = kind.mime if kind else 'application/pdf'
-
-        model = ChatGoogleGenerativeAI(
-            model='gemini-2.0-flash',
-            google_api_key=settings.GOOGLE_API_KEY,
-            temperature=0.05,
-        )
-
-        b64_data = base64.b64encode(file_bytes).decode('utf-8')
-
-        schema_example = (
-            '{"profile":{"headline":null,"bio":null,"phone":null,"location":null,'
-            '"website":null,"github":null,"linkedin":null},'
-            '"skills":[{"skill_name":"Python","level":"advanced","years_experience":3}],'
-            '"experiences":[{"title":"Engineer","company":"ACME","location":"Lagos","'
-            'start_date":"2021-01-01","end_date":null,"current":true,"description":"..."}],'
-            '"education":[{"school":"MIT","degree":"B.Sc Computer Science",'
-            '"field_of_study":"CS","start_year":2017,"end_year":2021,"description":""}],'
-            '"certifications":[{"name":"AWS SAA","issuer":"Amazon","year":2022}],'
-            '"languages":[{"language":"English","proficiency":"native"}]}'
-        )
-
-        prompt = (
-            "You are an expert CV parser. Analyse the provided CV/resume document.\n\n"
-            "STRICT RULES:\n"
-            "- Extract ONLY what is explicitly stated. Never invent or infer missing data.\n"
-            "- Rephrase descriptions professionally, but add NO new facts.\n"
-            "- Dates: use YYYY-MM-DD. If only a year is given, use YYYY-01-01.\n"
-            "- Include only clearly named technical/professional skills.\n"
-            "- Null for any field that is not present in the CV.\n\n"
-            "Return ONLY a valid JSON object, NO markdown, matching this schema:\n"
-            + schema_example
-        )
-
-        message = HumanMessage(content=[
-            {'type': 'media', 'mime_type': mime_type, 'data': b64_data},
-            {'type': 'text',  'text': prompt},
-        ])
-
-        response = model.invoke([message])
-        raw_text = response.content.strip()
+        llm      = init_chat_model(settings.LLM_MODEL, temperature=0.05)
+        response = llm.invoke([HumanMessage(content=prompt)])
+        raw_text = response.content.strip() if hasattr(response, 'content') else str(response).strip()
 
         # Strip any markdown fences the model may add despite instructions
         if raw_text.startswith('```'):
@@ -371,7 +491,7 @@ def _extract_cv_with_gemini(file_bytes: bytes) -> dict:
         return json.loads(raw_text)
 
     except Exception as exc:
-        logger.error(f"_extract_cv_with_gemini failed: {exc}", exc_info=True)
+        logger.error(f"_extract_cv_with_llm failed: {exc}", exc_info=True)
         return {}
 
 
@@ -379,11 +499,14 @@ def _extract_cv_with_gemini(file_bytes: bytes) -> dict:
 
 def _populate_profile_from_cv(profile, data: dict):
     """
-    Write extracted CV data to the database.
+    Merge extracted CV data into the candidate's profile.
 
-    Conservative rules:
-    - Profile fields: only set if the field is currently blank.
-    - Sub-resources: get_or_create to avoid duplicates; never delete existing rows.
+    Rules:
+    - Profile scalar fields: fill only if currently blank (never overwrite).
+    - Sub-resources: skip if a matching record already exists (case-insensitive
+      comparison on key fields) to avoid duplicates.  Never delete existing rows.
+    - Chronological order is preserved by the models' Meta.ordering; items are
+      sorted by date before insertion so DB IDs reflect the CV order as well.
     """
     from django.db import transaction
     from apps.candidates.models import (
@@ -409,80 +532,106 @@ def _populate_profile_from_cv(profile, data: dict):
             name = (s.get('skill_name') or '').strip()
             if not name:
                 continue
-            skill_obj, _ = Skill.objects.get_or_create(
-                name__iexact=name,
-                defaults={'name': name.title()},
-            )
-            CandidateSkill.objects.get_or_create(
-                candidate=profile,
-                skill=skill_obj,
-                defaults={
-                    'level':            s.get('level', 'intermediate'),
-                    'years_experience': max(0, int(s.get('years_experience') or 0)),
-                },
-            )
+            # Find or create the global Skill record (case-insensitive)
+            existing_skill = Skill.objects.filter(name__iexact=name).first()
+            if existing_skill:
+                skill_obj = existing_skill
+            else:
+                skill_obj = Skill.objects.create(name=name.title())
+            # Skip if candidate already has this skill
+            if not CandidateSkill.objects.filter(candidate=profile, skill=skill_obj).exists():
+                CandidateSkill.objects.create(
+                    candidate=profile,
+                    skill=skill_obj,
+                    level=s.get('level', 'intermediate'),
+                    years_experience=max(0, int(s.get('years_experience') or 0)),
+                )
 
-        # ── Work Experience ───────────────────────────────────────────────────
-        for e in (data.get('experiences') or []):
+        # ── Work Experience — most recent first ───────────────────────────────
+        experiences = sorted(
+            data.get('experiences') or [],
+            key=lambda e: e.get('start_date') or '1900-01-01',
+            reverse=True,
+        )
+        # Pre-fetch existing records (title + company, lowercased) for O(1) lookup
+        existing_exp = {
+            (ex.title.lower(), ex.company.lower())
+            for ex in profile.experiences.all()
+        }
+        for e in experiences:
             title   = (e.get('title')   or '').strip()
             company = (e.get('company') or '').strip()
             if not title or not company:
                 continue
-            WorkExperience.objects.get_or_create(
+            # Skip if the same role+company already exists (case-insensitive)
+            if (title.lower(), company.lower()) in existing_exp:
+                continue
+            WorkExperience.objects.create(
                 candidate=profile,
                 title=title,
                 company=company,
                 start_date=e.get('start_date') or '2000-01-01',
-                defaults={
-                    'location':    e.get('location')    or '',
-                    'end_date':    e.get('end_date'),
-                    'current':     bool(e.get('current', False)),
-                    'description': e.get('description') or '',
-                },
+                location=e.get('location') or '',
+                end_date=e.get('end_date'),
+                current=bool(e.get('current', False)),
+                description=e.get('description') or '',
             )
+            existing_exp.add((title.lower(), company.lower()))
 
-        # ── Education ─────────────────────────────────────────────────────────
-        for ed in (data.get('education') or []):
+        # ── Education — most recent first ─────────────────────────────────────
+        educations = sorted(
+            data.get('education') or [],
+            key=lambda ed: int(ed.get('start_year') or 0),
+            reverse=True,
+        )
+        existing_edu = {
+            (ed.school.lower(), ed.degree.lower())
+            for ed in profile.education.all()
+        }
+        for ed in educations:
             school = (ed.get('school') or '').strip()
             degree = (ed.get('degree') or '').strip()
             if not school or not degree:
                 continue
-            Education.objects.get_or_create(
+            if (school.lower(), degree.lower()) in existing_edu:
+                continue
+            Education.objects.create(
                 candidate=profile,
                 school=school,
                 degree=degree,
                 start_year=int(ed.get('start_year') or 2000),
-                defaults={
-                    'field_of_study': ed.get('field_of_study') or '',
-                    'end_year':       ed.get('end_year'),
-                    'description':    ed.get('description')    or '',
-                },
+                field_of_study=ed.get('field_of_study') or '',
+                end_year=ed.get('end_year'),
+                description=ed.get('description') or '',
             )
+            existing_edu.add((school.lower(), degree.lower()))
 
         # ── Certifications ────────────────────────────────────────────────────
+        existing_cert = {c.name.lower() for c in profile.certifications.all()}
         for c in (data.get('certifications') or []):
             name = (c.get('name') or '').strip()
-            if not name:
+            if not name or name.lower() in existing_cert:
                 continue
-            Certification.objects.get_or_create(
+            Certification.objects.create(
                 candidate=profile,
                 name=name,
-                defaults={
-                    'issuer': c.get('issuer') or '',
-                    'year':   c.get('year'),
-                },
+                issuer=c.get('issuer') or '',
+                year=c.get('year'),
             )
+            existing_cert.add(name.lower())
 
         # ── Languages ─────────────────────────────────────────────────────────
+        existing_lang = {l.language.lower() for l in profile.languages.all()}
         for lang in (data.get('languages') or []):
             language = (lang.get('language') or '').strip()
-            if not language:
+            if not language or language.lower() in existing_lang:
                 continue
-            CandidateLanguage.objects.get_or_create(
+            CandidateLanguage.objects.create(
                 candidate=profile,
                 language=language,
-                defaults={'proficiency': lang.get('proficiency', 'intermediate')},
+                proficiency=lang.get('proficiency', 'intermediate'),
             )
+            existing_lang.add(language.lower())
 
     logger.info(
         f"_populate_profile_from_cv: profile={profile.id} "
@@ -490,3 +639,202 @@ def _populate_profile_from_cv(profile, data: dict):
         f"exp={len(data.get('experiences') or [])} "
         f"edu={len(data.get('education') or [])}"
     )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Harmonized CV generation
+# ─────────────────────────────────────────────────────────────────────────────
+
+@shared_task(bind=True, max_retries=2, default_retry_delay=60)
+def generate_harmonized_cv(self, user_id: str):
+    """
+    Build an ATS-optimized, LLM-harmonized CV from the candidate's profile
+    data, upload it to Supabase Storage, and store the URL in
+    CandidateProfile.harmonized_cv_url.
+
+    The generated CV is an HTML document with clean, ATS-friendly formatting.
+    It is stored at:
+        candidates/{user_id}/harmonized_cv.html
+    in the SUPABASE_DOCUMENTS_BUCKET bucket.
+
+    Triggered by:
+        • Resume upload   (DocumentUploadView)
+        • Profile PATCH   (CandidateProfileViewSet.me)
+    """
+    User = get_user_model()
+    try:
+        candidate = User.objects.get(id=user_id)
+    except User.DoesNotExist:
+        logger.error(f"generate_harmonized_cv: user {user_id} not found.")
+        return
+
+    try:
+        profile = candidate.candidate_profile
+    except Exception:
+        logger.error(f"generate_harmonized_cv: no candidate_profile for user {user_id}.")
+        return
+
+    try:
+        html_content = _build_harmonized_cv_html(profile)
+    except Exception as exc:
+        logger.error(f"generate_harmonized_cv: LLM build failed for {user_id}: {exc}", exc_info=True)
+        self.retry(exc=exc)
+        return
+
+    try:
+        url = _upload_harmonized_cv(user_id, html_content)
+    except Exception as exc:
+        logger.error(f"generate_harmonized_cv: upload failed for {user_id}: {exc}", exc_info=True)
+        self.retry(exc=exc)
+        return
+
+    from apps.candidates.models import CandidateProfile as CP
+    CP.objects.filter(user_id=user_id).update(harmonized_cv_url=url)
+    logger.info(f"generate_harmonized_cv: done for user {user_id}, url={url}")
+
+
+def _build_harmonized_cv_html(profile) -> str:
+    """
+    Use the LLM to rewrite the candidate's profile as a clean, ATS-optimized
+    HTML resume.  Falls back to a template-rendered HTML if the LLM call fails.
+    """
+    from django.conf import settings
+
+    # ── Gather profile data ───────────────────────────────────────────────────
+    name  = profile.user.get_full_name() or profile.user.email
+    email = profile.user.email
+    phone = profile.phone or ''
+    loc   = profile.location or ''
+    linkedin = profile.linkedin or ''
+    github   = profile.github or ''
+    website  = profile.website or ''
+
+    skills = list(profile.skills.select_related('skill').all()[:20])
+    exps   = list(profile.experiences.order_by('-start_date')[:10])
+    edus   = list(profile.education.order_by('-start_year')[:5])
+    certs  = list(profile.certifications.all()[:8])
+    langs  = list(profile.languages.all()[:6])
+
+    # ── Build LLM prompt ──────────────────────────────────────────────────────
+    skill_str = ', '.join(s.skill.name for s in skills) if skills else 'N/A'
+    exp_str   = '\n'.join(
+        f"  - {e.title} at {e.company} "
+        f"({e.start_date.year if e.start_date else '?'}–"
+        f"{e.end_date.year if e.end_date else 'present'})"
+        + (f": {e.description[:200]}" if e.description else "")
+        for e in exps
+    ) if exps else '  N/A'
+    edu_str = '\n'.join(
+        f"  - {e.degree}, {e.school} ({e.start_year}–{e.end_year or 'present'})"
+        for e in edus
+    ) if edus else '  N/A'
+    cert_str = ', '.join(f"{c.name} ({c.issuer})" for c in certs) if certs else 'N/A'
+    lang_str = ', '.join(f"{l.language} ({l.proficiency})" for l in langs) if langs else 'N/A'
+    bio      = profile.bio or ''
+
+    prompt = f"""You are an expert resume writer. Convert the following candidate profile
+into a clean, ATS-optimized HTML resume.
+
+STRICT RULES:
+- Use semantic HTML5. No JavaScript. No external CSS. Inline styles only.
+- Professional tone. Rephrase but do not fabricate new facts.
+- Sections: Contact, Professional Summary, Work Experience, Education, Skills, Certifications, Languages.
+- Output ONLY the complete HTML document starting with <!DOCTYPE html>.
+
+CANDIDATE DATA:
+Name: {name}
+Email: {email}
+Phone: {phone}
+Location: {loc}
+LinkedIn: {linkedin}
+GitHub: {github}
+Website: {website}
+
+Professional Summary:
+{bio}
+
+Work Experience:
+{exp_str}
+
+Education:
+{edu_str}
+
+Skills: {skill_str}
+Certifications: {cert_str}
+Languages: {lang_str}
+"""
+
+    try:
+        from langchain.chat_models import init_chat_model
+        from langchain_core.messages import HumanMessage
+
+        llm      = init_chat_model(settings.LLM_MODEL, temperature=0.3)
+        result   = llm.invoke([HumanMessage(content=prompt)])
+        raw_html = result.content.strip() if hasattr(result, 'content') else str(result).strip()
+
+        # Strip markdown fences if the model wraps it
+        if raw_html.startswith('```'):
+            lines    = raw_html.split('\n')
+            raw_html = '\n'.join(lines[1:-1] if lines[-1].strip() == '```' else lines[1:])
+
+        if raw_html.lower().startswith('<!doctype') or raw_html.lower().startswith('<html'):
+            return raw_html
+
+    except Exception as exc:
+        logger.warning(f"_build_harmonized_cv_html: LLM failed, using template: {exc}")
+
+    # ── Fallback: template-rendered HTML (no LLM) ─────────────────────────────
+    exp_rows = ''.join(
+        f"<li><strong>{e.title}</strong> — {e.company} "
+        f"({e.start_date.year if e.start_date else '?'}–"
+        f"{e.end_date.year if e.end_date else 'present'})"
+        + (f"<br><small>{e.description[:300]}</small>" if e.description else "")
+        + "</li>"
+        for e in exps
+    )
+    edu_rows = ''.join(
+        f"<li><strong>{e.degree}</strong>, {e.school} ({e.start_year}–{e.end_year or ''})</li>"
+        for e in edus
+    )
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>{name} — CV</title>
+<style>
+  body{{font-family:Arial,sans-serif;max-width:800px;margin:40px auto;color:#222;line-height:1.5}}
+  h1{{font-size:1.8em;margin-bottom:4px}}
+  h2{{font-size:1.1em;border-bottom:1px solid #ccc;padding-bottom:4px;margin-top:24px}}
+  .contact{{color:#555;font-size:.9em;margin-bottom:16px}}
+  ul{{margin:0;padding-left:20px}}
+  li{{margin-bottom:6px}}
+</style>
+</head>
+<body>
+  <h1>{name}</h1>
+  <div class="contact">{email}{' | '+phone if phone else ''}{' | '+loc if loc else ''}</div>
+  {'<h2>Professional Summary</h2><p>'+bio+'</p>' if bio else ''}
+  <h2>Work Experience</h2><ul>{exp_rows or '<li>N/A</li>'}</ul>
+  <h2>Education</h2><ul>{edu_rows or '<li>N/A</li>'}</ul>
+  <h2>Skills</h2><p>{skill_str}</p>
+  {'<h2>Certifications</h2><p>'+cert_str+'</p>' if certs else ''}
+  {'<h2>Languages</h2><p>'+lang_str+'</p>' if langs else ''}
+</body>
+</html>"""
+
+
+def _upload_harmonized_cv(user_id: str, html_content: str) -> str:
+    """Upload the harmonized CV HTML to Supabase Storage and return the public URL."""
+    from apps.candidates.services import CandidateDocumentService
+
+    client      = CandidateDocumentService._get_client()
+    bucket_name = CandidateDocumentService._bucket()
+    path        = f"candidates/{user_id}/harmonized_cv.html"
+    content_bytes = html_content.encode('utf-8')
+
+    client.storage.from_(bucket_name).upload(
+        path=path,
+        file=content_bytes,
+        file_options={'content-type': 'text/html; charset=utf-8', 'upsert': 'true'},
+    )
+
+    result = client.storage.from_(bucket_name).get_public_url(path)
+    return result if isinstance(result, str) else (result.get('publicURL') or result.get('publicUrl', ''))

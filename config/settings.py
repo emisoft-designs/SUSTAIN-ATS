@@ -227,7 +227,11 @@ VAPID_CLAIMS = {
 SUPABASE_URL = os.getenv("SUPABASE_URL")                  # https://xxxx.supabase.co
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY")        # public anon key (safe to expose)
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")  # secret! never expose
-
+SUPABASE_BUCKET = os.getenv('SUPABASE_BUCKET')
+# Bucket for candidate CV uploads and document storage.
+# Must match the bucket name created in the Supabase dashboard.
+# Used by server/apps/candidates/services.py → CandidateDocumentService._bucket()
+SUPABASE_DOCUMENTS_BUCKET = os.getenv('SUPABASE_DOCUMENTS_BUCKET', 'candidate-documents')
 # JWT secret — from: Project Settings → API → JWT Settings → JWT Secret
 # This is the shared secret used to verify Supabase-issued JWTs with PyJWT (HS256).
 # NOTE: Supabase tokens use aud="authenticated" — we pass this during verification.
@@ -462,10 +466,11 @@ ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", default="")
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY", default="")
 
 # ATS-specific
-ATS_MATCH_TOP_K = 200          # initial vector similarity recall
+ATS_MATCH_TOP_K = 500          # initial vector similarity recall (top-500 by pgvector cosine)
 ATS_RERANK_TOP_K = 20          # after reranking
 ATS_LLM_REVIEW_TOP_K = 10      # LLM justification pass
-MATCH_STALE_HOURS = 24         # recompute if older than N hours
+MATCH_STALE_HOURS = 24         # legacy — kept for reference, superseded by matches_computed_at
+MATCH_COOLDOWN_MINUTES = 30    # don't recompute until embedding is at least this old
 EMBEDDING_DIMENSIONS = 384   # all-MiniLM-L6-v2 produces 384-dim vectors
 RERANKER_MODEL = os.getenv("RERANKER_MODEL", default="cross-encoder/ms-marco-MiniLM-L-6-v2")
 LLM_MODEL = os.getenv("LLM_MODEL", default="google_genai:gemini-2.5-flash")

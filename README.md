@@ -648,3 +648,5 @@ $ docker compose build web && docker compose up -d
 $ docker compose exec web python manage.py seed
 
 $ docker compose exec web python manage.py makemigrations
+
+docker compose --env-file .env up -d --force-recreate

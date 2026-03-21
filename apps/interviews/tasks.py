@@ -1,7 +1,7 @@
 """
 apps/interviews/tasks.py — Async interview AI tasks
 
-All LLM calls use LangChain's init_chat_models so the model provider is
+All LLM calls use LangChain's init_chat_model so the model provider is
 configurable via the LLM_MODEL env var (e.g. "google_genai:gemini-2.5-flash").
 LangChain reads the relevant API key automatically from the environment
 (GOOGLE_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY).
@@ -16,11 +16,11 @@ logger = logging.getLogger('apps.interviews')
 
 
 def _get_llm():
-    """Return a configured chat model via LangChain's init_chat_models."""
-    from langchain.chat_models import init_chat_models
+    """Return a configured chat model via LangChain's init_chat_model."""
+    from langchain.chat_models import init_chat_model
     from django.conf import settings
     model_id = getattr(settings, "LLM_MODEL", "google_genai:gemini-2.5-flash")
-    return init_chat_models(model_id, temperature=0)
+    return init_chat_model(model_id, temperature=0)
 
 
 @shared_task(bind=True, max_retries=3)

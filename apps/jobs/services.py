@@ -154,11 +154,11 @@ class JobService:
         Saves the result to job.ai_summary and returns the generated text.
         """
         from django.conf import settings
-        from langchain.chat_models import init_chat_models
+        from langchain.chat_models import init_chat_model
         from langchain_core.messages import SystemMessage, HumanMessage
 
         model_id = getattr(settings, 'LLM_MODEL', 'google_genai:gemini-2.5-flash')
-        llm = init_chat_models(model_id, temperature=0.3)
+        llm = init_chat_model(model_id, temperature=0.3)
 
         requirements_text = '\n'.join(f'- {r}' for r in (job.requirements or []))
         responsibilities_text = '\n'.join(f'- {r}' for r in (job.responsibilities or []))

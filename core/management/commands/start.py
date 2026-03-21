@@ -5,9 +5,15 @@ Single entry-point management command for Docker containers.
 Replaces scripts/start.sh — no shell script, no CRLF issues.
 
 Usage:
-    python manage.py start web     — wait_for_db → migrate → collectstatic → daphne
+    python manage.py start web     — wait_for_db → migrate → collectstatic → daphne (ASGI, production-like)
+    python manage.py start dev     — wait_for_db → migrate → daphne + watchmedo auto-reload (dev, WebSocket-capable)
     python manage.py start worker  — wait_for_db → celery worker
     python manage.py start beat    — wait_for_db → celery beat
+
+Why `dev` instead of `runserver`:
+    Django's runserver is WSGI-only — WebSocket connections always return 404.
+    `dev` mode runs Daphne (ASGI) wrapped in watchmedo so files auto-reload on save,
+    giving the same DX as runserver with full WebSocket support.
 """
 import os
 import sys
@@ -15,7 +21,7 @@ import sys
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 
-VALID_MODES = ('web', 'worker', 'beat')
+VALID_MODES = ('web', 'dev', 'worker', 'beat')
 
 
 class Command(BaseCommand):
@@ -45,6 +51,8 @@ class Command(BaseCommand):
 
         if mode == 'web':
             self._start_web()
+        elif mode == 'dev':
+            self._start_dev()
         elif mode == 'worker':
             self._start_worker(options['workers'])
         elif mode == 'beat':
@@ -61,7 +69,7 @@ class Command(BaseCommand):
 
     # ── Private helpers ────────────────────────────────────────────────────
 
-    def _start_web(self): 
+    def _start_web(self):
         self.stdout.write("[start] Running safe migrations...")
         Command.safe_migrate()
 
@@ -77,6 +85,57 @@ class Command(BaseCommand):
             '--access-log', '-',
             'config.asgi:application',
         ])
+
+    def _start_dev(self):
+        """
+        Development ASGI server: Daphne + watchmedo auto-reload.
+
+        Runs migrations (skips collectstatic for speed), then starts Daphne wrapped
+        in watchmedo so it restarts automatically when any .py file changes.
+        This replaces `runserver` in dev — same DX, full WebSocket support.
+
+        Falls back to plain Daphne (no auto-reload) if watchmedo is not in PATH.
+        To get auto-reload, rebuild the image:  docker compose build web
+        """
+        import shutil
+
+        self.stdout.write("[start] Running safe migrations...")
+        Command.safe_migrate()
+
+        daphne_cmd = [
+            'daphne',
+            '-b', '0.0.0.0',
+            '-p', '8000',
+            '--access-log', '-',
+            'config.asgi:application',
+        ]
+
+        watchmedo_path = shutil.which('watchmedo')
+        if watchmedo_path:
+            self.stdout.write("[start] Starting Daphne with watchmedo auto-reload (dev)...")
+            try:
+                # watchmedo auto-restart wraps daphne: on any *.py change it sends SIGTERM
+                # to daphne and re-executes it, giving the same experience as `runserver`.
+                os.execvp(watchmedo_path, [
+                    'watchmedo', 'auto-restart',
+                    '--directory=.',
+                    '--pattern=*.py',
+                    '--recursive',
+                    '--',
+                    *daphne_cmd,
+                ])
+            except OSError as e:
+                self.stderr.write(
+                    f"[start] watchmedo found at {watchmedo_path} but failed to exec: {e}\n"
+                    "[start] Falling back to Daphne without auto-reload."
+                )
+                os.execvp('daphne', daphne_cmd)
+        else:
+            self.stdout.write(
+                "[start] watchmedo not found — starting Daphne without auto-reload.\n"
+                "[start] Run `docker compose build web` to enable auto-reload."
+            )
+            os.execvp('daphne', daphne_cmd)
 
     def _start_worker(self, concurrency: int):
         self.stdout.write(f"[start] Starting Celery worker (concurrency={concurrency})...")

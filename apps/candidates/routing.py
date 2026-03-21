@@ -6,5 +6,5 @@ from django.urls import re_path
 from .consumers import CVProcessingConsumer
 
 websocket_urlpatterns = [
-    re_path(r'ws/cv-processing/$', CVProcessingConsumer.as_asgi()),
+    re_path(r'^ws/cv-processing/$', CVProcessingConsumer.as_asgi()),
 ]

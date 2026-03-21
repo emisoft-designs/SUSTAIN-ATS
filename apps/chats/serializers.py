@@ -15,13 +15,25 @@ class ChatMessageSerializer(serializers.ModelSerializer):
 
 
 class ChatRoomSerializer(serializers.ModelSerializer):
-    last_message = serializers.SerializerMethodField()
-    unread_count = serializers.SerializerMethodField()
+    last_message   = serializers.SerializerMethodField()
+    unread_count   = serializers.SerializerMethodField()
+    candidate_name = serializers.SerializerMethodField()
+    recruiter_name = serializers.SerializerMethodField()
 
     class Meta:
         model  = ChatRoom
-        fields = ['id', 'candidate', 'recruiter', 'application', 'last_message', 'unread_count', 'created_at']
+        fields = [
+            'id', 'candidate', 'recruiter', 'application',
+            'candidate_name', 'recruiter_name',
+            'last_message', 'unread_count', 'created_at',
+        ]
         read_only_fields = ['id', 'created_at']
+
+    def get_candidate_name(self, obj):
+        return obj.candidate.get_full_name() or obj.candidate.email
+
+    def get_recruiter_name(self, obj):
+        return obj.recruiter.get_full_name() or obj.recruiter.email
 
     def get_last_message(self, obj):
         msg = obj.messages.last()

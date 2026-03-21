@@ -1,20 +1,60 @@
 """
 apps/matching/services.py — Full AI matching pipeline:
   1. Text embedding (sentence-transformers)
-  2. pgvector cosine similarity → top-K recall
+  2. pgvector cosine similarity → top-K recall  (Supabase/Postgres does the scan)
   3. Cross-encoder reranking
   4. LLM justification + recommendation
+
+ARCHITECTURE — when to use pgvector vs numpy:
+─────────────────────────────────────────────
+  pgvector (DB-side, CosineDistance annotated onto a queryset):
+    ✓ Bulk recall — "find the top-200 most similar rows in a table"
+    ✓ This is what pgvector is built for; it uses an HNSW/IVFFlat index
+      in Supabase so the scan is sub-linear even with millions of rows.
+    ✗ Cannot be cast to float() directly — it is a Django ORM expression
+      that only resolves when the queryset is evaluated by the DB engine.
+
+  numpy cosine_similarity() — Python, in-memory:
+    ✓ Single pair evaluation — "how similar are these two specific vectors
+      that I already have in Python memory?"
+    ✓ No DB round-trip; avoids sending vectors back over the wire.
+    ✗ Not suitable for scanning a large table (that is pgvector's job).
+
+  Rule of thumb:
+    Table scan (1 vector vs N rows) → pgvector + annotate()
+    Point evaluation (1 vector vs 1 vector, both in memory) → numpy
+
+PIPELINE OVERVIEW:
+──────────────────
+  Candidate updates profile
+    → generate_candidate_embedding  (Celery, sentence-transformers)
+    → embedding stored in Supabase (pgvector column on CandidateProfile)
+    → compute_matches_for_candidate (Celery)
+         → similarity_search_top_k_jobs()   ← pgvector scan of jobs table
+         → rerank top-K with cross-encoder
+         → store JobMatchScore rows
+         → run_llm_review_for_candidate()   ← LLM reviews top-K only
+
+  Recruiter posts / updates a job
+    → generate_job_embedding  (Celery)
+    → embedding stored in Supabase (pgvector column on JobPost)
+    → compute_matches_for_job (Celery)
+         → similarity_search_top_k()        ← pgvector scan of candidates table
+         → rerank top-K with cross-encoder
+         → store JobMatchScore rows
+         → run_llm_review_for_top_matches() ← LLM reviews top-K only
 """
 import logging
 import math
+import numpy as np
 from django.utils import timezone
 from django.conf import settings
 from core.exceptions import EmbeddingGenerationError
 
 logger = logging.getLogger('apps.matching')
 
-# ── Lazy-load heavy models to avoid import-time overhead ───────────────────
 
+# ── Lazy-load heavy models ────────────────────────────────────────────────────
 
 def _get_embedding_model():
     try:
@@ -35,7 +75,7 @@ def _get_reranker():
         return None
 
 
-# ── Text builders ────────────────────────────────────────────────────────────
+# ── Text builders ─────────────────────────────────────────────────────────────
 
 def build_job_post_text(job) -> str:
     parts = [job.title]
@@ -101,14 +141,14 @@ def build_candidate_profile_text(profile) -> str:
     return "\n\n".join(parts).strip()
 
 
-# ── Core functions ───────────────────────────────────────────────────────────
+# ── Core embedding ────────────────────────────────────────────────────────────
 
 def generate_embedding(text: str) -> list:
-    """Generate a vector embedding for the given text."""
+    """Generate a normalised vector embedding for the given text."""
     if not text:
         raise EmbeddingGenerationError("Cannot embed empty text.")
     try:
-        model = _get_embedding_model()
+        model     = _get_embedding_model()
         embedding = model.encode(text, normalize_embeddings=True)
         return embedding.tolist()
     except Exception as exc:
@@ -116,10 +156,46 @@ def generate_embedding(text: str) -> list:
         raise EmbeddingGenerationError(str(exc))
 
 
-def similarity_search_top_k(job_embedding, top_k: int = None):
+# ── In-memory similarity (single pair) ───────────────────────────────────────
+
+def cosine_similarity(vec_a: list, vec_b: list) -> float:
     """
-    Step 1: Use pgvector cosine similarity to retrieve top-K candidates.
-    Returns queryset of CandidateProfile ordered by distance.
+    Compute cosine similarity between two vectors already held in Python memory.
+
+    Use this only for single-pair evaluation inside compute_and_store_match()
+    where both vectors are already available as Python lists.
+
+    Do NOT use this to scan a table — use the pgvector queryset helpers below
+    for that; they push the computation into Postgres where it runs against
+    an index.
+
+    Both embeddings are L2-normalised (normalize_embeddings=True), so the dot
+    product equals cosine similarity, but the full formula is used for safety
+    in case a stored vector was generated without normalisation.
+
+    Returns a value in [0.0, 1.0].
+    """
+    a      = np.array(vec_a, dtype=np.float32)
+    b      = np.array(vec_b, dtype=np.float32)
+    norm_a = np.linalg.norm(a)
+    norm_b = np.linalg.norm(b)
+    if norm_a == 0.0 or norm_b == 0.0:
+        return 0.0
+    return float(np.dot(a, b) / (norm_a * norm_b))
+
+
+# ── pgvector bulk recall (DB-side, uses Supabase HNSW/IVFFlat index) ─────────
+
+def similarity_search_top_k(job_embedding: list, top_k: int = None):
+    """
+    Given a job embedding, find the top-K most similar CandidateProfiles.
+
+    Uses pgvector's CosineDistance annotated onto the queryset so Postgres
+    (Supabase) evaluates the vector scan against its index.  Each result has
+    a `.distance` attribute (float, 0 = identical, 2 = opposite) populated
+    by the annotation — safe to read as a plain Python float.
+
+    Called by: compute_matches_for_job  (recruiter posts a job → scan candidates)
     """
     from pgvector.django import CosineDistance
     from apps.candidates.models import CandidateProfile
@@ -131,52 +207,105 @@ def similarity_search_top_k(job_embedding, top_k: int = None):
         CandidateProfile.objects
         .exclude(embedding__isnull=True)
         .annotate(distance=CosineDistance('embedding', job_embedding))
-        .order_by('distance')[:top_k]
+        .order_by('distance')
+        [:top_k]
     )
 
 
+def similarity_search_top_k_jobs(candidate_embedding: list, top_k: int = None):
+    """
+    Given a candidate embedding, find the top-K most similar JobPosts.
+
+    Mirror of similarity_search_top_k() but scans the jobs table instead.
+    Replaces the previous O(n) Python loop in compute_matches_for_candidate()
+    where every active job was fetched and evaluated one-by-one in Python.
+
+    With pgvector this becomes a single indexed DB query regardless of how
+    many active jobs exist — sub-linear at scale.
+
+    Each result has a `.distance` attribute (float) populated by the annotation.
+
+    Called by: compute_matches_for_candidate  (candidate updates profile → scan jobs)
+    """
+    from pgvector.django import CosineDistance
+    from apps.jobs.models import JobPost
+
+    if top_k is None:
+        top_k = getattr(settings, 'ATS_MATCH_TOP_K', 200)
+
+    return (
+        JobPost.objects
+        .filter(is_active=True, is_published=True)
+        .exclude(embedding__isnull=True)
+        .annotate(distance=CosineDistance('embedding', candidate_embedding))
+        .order_by('distance')
+        [:top_k]
+    )
+
+
+# ── Cross-encoder reranking ───────────────────────────────────────────────────
+
 def rerank_candidates(job_text: str, candidates, top_k: int = None):
     """
-    Step 2: Cross-encoder reranking.
-    Returns list of (candidate, score) tuples sorted by rerank score.
+    Re-rank a pre-filtered candidate list with the cross-encoder.
+    Input `candidates` is the queryset returned by similarity_search_top_k()
+    (already sliced to top-K by pgvector).
+    Returns list of (candidate, score) tuples, best first.
     """
     if top_k is None:
         top_k = getattr(settings, 'ATS_RERANK_TOP_K', 20)
 
     reranker = _get_reranker()
     if reranker is None:
-        # Fallback: return top_k by similarity only
-        return [(c, 1.0 - getattr(c, 'distance', 0)) for c in candidates[:top_k]]
+        # Fallback: pgvector distance is already on each object as `.distance`
+        return [
+            (c, 1.0 - float(c.distance)) for c in candidates[:top_k]
+        ]
 
     try:
-        pairs = [
-            (job_text, build_candidate_profile_text(c))
-            for c in candidates
-        ]
+        pairs  = [(job_text, build_candidate_profile_text(c)) for c in candidates]
         scores = reranker.predict(pairs)
-        ranked = sorted(
-            zip(candidates, scores),
-            key=lambda x: x[1],
-            reverse=True,
-        )
+        ranked = sorted(zip(candidates, scores), key=lambda x: x[1], reverse=True)
         return ranked[:top_k]
     except Exception as exc:
-        logger.warning(f"Reranker failed, falling back to similarity order: {exc}")
-        return [(c, 1.0 - getattr(c, 'distance', 0)) for c in candidates[:top_k]]
+        logger.warning(f"Reranker failed, falling back to pgvector order: {exc}")
+        return [(c, 1.0 - float(c.distance)) for c in candidates[:top_k]]
 
+
+def rerank_jobs(candidate_text: str, jobs, top_k: int = None):
+    """
+    Re-rank a pre-filtered job list with the cross-encoder.
+    Mirror of rerank_candidates() but for the candidate → jobs direction.
+    Input `jobs` is the queryset returned by similarity_search_top_k_jobs().
+    Returns list of (job, score) tuples, best first.
+    """
+    if top_k is None:
+        top_k = getattr(settings, 'ATS_RERANK_TOP_K', 20)
+
+    reranker = _get_reranker()
+    if reranker is None:
+        return [(j, 1.0 - float(j.distance)) for j in jobs[:top_k]]
+
+    try:
+        pairs  = [(build_job_post_text(j), candidate_text) for j in jobs]
+        scores = reranker.predict(pairs)
+        ranked = sorted(zip(jobs, scores), key=lambda x: x[1], reverse=True)
+        return ranked[:top_k]
+    except Exception as exc:
+        logger.warning(f"Reranker (jobs) failed, falling back to pgvector order: {exc}")
+        return [(j, 1.0 - float(j.distance)) for j in jobs[:top_k]]
+
+
+# ── LLM review ────────────────────────────────────────────────────────────────
 
 def llm_review_candidate(job, candidate_profile) -> dict:
     """
-    Step 3: LLM generates structured justification + recommendation.
-    Returns dict with keys: match score, justification, strengths, gaps, recommendation, confidence.
-
-    Uses LangChain init_chat_models — provider and model are set via the
-    LLM_MODEL Django setting (e.g. "anthropic:claude-haiku-4-5-20251001").
-    The relevant API key (ANTHROPIC_API_KEY etc.) is read automatically by
-    LangChain from environment variables loaded at Django startup.
+    LLM generates structured justification + recommendation for one pair.
+    Returns dict with: match_score, justification, strengths, gaps,
+                       recommendation, confidence.
     """
     try:
-        from langchain.chat_models import init_chat_models
+        from langchain.chat_models import init_chat_model
         from langchain_core.messages import HumanMessage
         from langchain_core.output_parsers import JsonOutputParser
 
@@ -201,7 +330,7 @@ Respond ONLY with valid JSON, no markdown or commentary:
   "confidence": 0.85
 }}"""
 
-        llm    = init_chat_models(settings.LLM_MODEL, temperature=0)
+        llm    = init_chat_model(settings.LLM_MODEL, temperature=0)
         chain  = llm | JsonOutputParser()
         result = chain.invoke([HumanMessage(content=prompt)])
         return result
@@ -223,70 +352,87 @@ Respond ONLY with valid JSON, no markdown or commentary:
 # Stage 1 (pre-LLM):  ranking_score = W_SIM * sim + W_RERANK * rerank
 # Stage 2 (post-LLM): ranking_score = W_SIM * sim + W_RERANK * rerank + W_LLM * llm
 #
-# Rationale:
-#   sim_score    (cosine, 0-1) — fast recall signal, good for broad coverage.
-#                Relatively noisy at the tail so gets the lowest weight.
-#   rerank_score (cross-encoder, 0-1) — better relevance signal; trained specifically
-#                on passage-level query/doc pairs.  Gets the highest pre-LLM weight.
-#   llm_score    (LLM-assessed, 0-1) — most nuanced, context-aware evaluation.
-#                Added asynchronously so its weight replaces the "reserved" gap.
-#
-# The weights must sum to 1.0 at each stage.
-_W_SIM_PRE    = 0.35   # cosine  (pre-LLM)
-_W_RERANK_PRE = 0.65   # reranker (pre-LLM)
+# sim_score    — cosine similarity from pgvector distance annotation
+# rerank_score — cross-encoder sigmoid score
+# llm_score    — LLM-assessed match quality (0–1)
 
-_W_SIM_POST    = 0.25  # cosine  (post-LLM)
-_W_RERANK_POST = 0.45  # reranker (post-LLM)
-_W_LLM         = 0.30  # LLM     (post-LLM)
+_W_SIM_PRE    = 0.35
+_W_RERANK_PRE = 0.65
+
+_W_SIM_POST    = 0.25
+_W_RERANK_POST = 0.45
+_W_LLM         = 0.30
 
 
 def _pre_llm_score(sim: float, rerank: float) -> float:
-    """Composite score before the LLM review is available."""
     return min(max(_W_SIM_PRE * sim + _W_RERANK_PRE * rerank, 0.0), 1.0)
 
 
 def _post_llm_score(sim: float, rerank: float, llm: float) -> float:
-    """Final composite score once the LLM review is available."""
     return min(max(
         _W_SIM_POST * sim + _W_RERANK_POST * rerank + _W_LLM * llm,
         0.0,
     ), 1.0)
 
 
-def compute_and_store_match(candidate_profile, job) -> 'JobMatchScore':
-    """
-    Stage-1 pipeline for one candidate ↔ job pair:
-      embed → cosine similarity → cross-encoder rerank → composite pre-LLM score → save.
+# ── Core match computation (single pair) ──────────────────────────────────────
 
-    The LLM review is deliberately *not* called here.  It runs asynchronously
-    via run_llm_review_for_top_matches(), which recalculates ranking_score
-    using _post_llm_score() once the LLM result is available.
+def compute_and_store_match(candidate_profile, job, sim_score: float = None) -> 'JobMatchScore':
     """
-    from pgvector.django import CosineDistance
+    Compute and persist a JobMatchScore for one candidate ↔ job pair.
+
+    sim_score parameter:
+      When called from the bulk pipeline (compute_matches_for_candidate or
+      compute_matches_for_job), the pgvector distance is already available on
+      the ORM object as `.distance`. Pass `1.0 - obj.distance` to avoid a
+      redundant in-memory recomputation.
+
+      When called directly (e.g. manual trigger from the API), sim_score=None
+      and it is computed here via cosine_similarity() (numpy, in-memory).
+
+    The LLM review is NOT called here — it runs asynchronously via
+    run_llm_review_for_top_matches / run_llm_review_for_candidate.
+    """
     from .models import JobMatchScore
 
     try:
-        if not candidate_profile.embedding or not job.embedding:
-            raise ValueError("Missing embedding(s); skipping match computation.")
+        candidate_emb = getattr(candidate_profile, 'embedding', None)
+        job_emb       = getattr(job, 'embedding', None)
 
-        # Cosine distance → similarity score (1 = identical, 0 = orthogonal)
-        sim_score = 1.0 - float(
-            CosineDistance(candidate_profile.embedding, job.embedding)
-        )
+        # Safe check for numpy arrays (pgvector 0.4.x returns ndarray)
+        if candidate_emb is None or (hasattr(candidate_emb, '__len__') and len(candidate_emb) == 0):
+            raise ValueError(
+                f"Missing candidate embedding ({candidate_profile.id}); skipping."
+            )
+        if job_emb is None or (hasattr(job_emb, '__len__') and len(job_emb) == 0):
+            raise ValueError(
+                f"Missing job embedding ({job.id}); skipping."
+            )
 
-        # Cross-encoder reranker: raw logits → sigmoid → [0, 1]
-        reranker = _get_reranker()
-        job_text = build_job_post_text(job)
+        # ── Step 1: cosine similarity ─────────────────────────────────────────
+        # If the caller already has the pgvector distance from an annotated
+        # queryset, use that directly (no recomputation needed).
+        # Otherwise compute it in Python — both vectors are in memory so a DB
+        # round-trip would be wasteful for a single pair.
+        if sim_score is None:
+            sim_score = cosine_similarity(candidate_emb, job_emb)
+
+        # ── Step 2: cross-encoder reranker ────────────────────────────────────
+        reranker     = _get_reranker()
+        job_text     = build_job_post_text(job)
         profile_text = build_candidate_profile_text(candidate_profile)
-        rerank_score = sim_score  # fallback: use sim if reranker unavailable
+        rerank_score = sim_score  # fallback if reranker unavailable
         if reranker:
             try:
-                raw_logit = float(reranker.predict([(job_text, profile_text)])[0])
-                rerank_score = 1.0 / (1.0 + math.exp(-raw_logit))  # sigmoid
-            except Exception:
-                pass
+                raw_logit    = float(reranker.predict([(job_text, profile_text)])[0])
+                rerank_score = 1.0 / (1.0 + math.exp(-raw_logit))  # sigmoid → [0,1]
+            except Exception as exc:
+                logger.warning(
+                    f"Reranker predict failed for "
+                    f"candidate={candidate_profile.id} job={job.id}: {exc}"
+                )
 
-        # Pre-LLM composite score — will be updated once LLM review completes
+        # ── Step 3: pre-LLM composite score ──────────────────────────────────
         ranking_score = _pre_llm_score(sim_score, rerank_score)
 
         match, _ = JobMatchScore.objects.update_or_create(
@@ -296,14 +442,12 @@ def compute_and_store_match(candidate_profile, job) -> 'JobMatchScore':
                 'similarity_score': sim_score,
                 'rerank_score':     rerank_score,
                 'ranking_score':    ranking_score,
-                'llm_reviewed':     False,   # reset on recompute
+                'llm_reviewed':     False,
                 'computed':         True,
                 'computed_at':      timezone.now(),
             }
         )
 
-        # Sync provisional match_score (0-100) onto Application so the UI
-        # has something to show before the LLM review arrives.
         _sync_application_match_score(candidate_profile.user, job, ranking_score)
 
         logger.debug(
@@ -322,7 +466,7 @@ def compute_and_store_match(candidate_profile, job) -> 'JobMatchScore':
 
 
 def _sync_application_match_score(candidate_user, job, ranking_score: float) -> None:
-    """Sync ranking_score (0-1) as a percentage onto the Application row."""
+    """Sync ranking_score (0–1) as a percentage onto the Application row."""
     try:
         from apps.applications.models import Application
         Application.objects.filter(

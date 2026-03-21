@@ -14,32 +14,37 @@ class ChatConsumer(AsyncWebsocketConsumer):
     async def connect(self):
         self.room_id    = self.scope['url_route']['kwargs']['room_id']
         self.room_group = f'chat_{self.room_id}'
+        self.user       = await self._authenticate()
+
+        if self.user is None:
+            await self.close(code=4001)
+            return
 
         await self.channel_layer.group_add(self.room_group, self.channel_name)
         await self.accept()
-        logger.info(f"Chat WS connected: room={self.room_id}")
+        logger.info(f"Chat WS connected: room={self.room_id} user={self.user.id}")
 
     async def disconnect(self, close_code):
-        await self.channel_layer.group_discard(self.room_group, self.channel_name)
+        if hasattr(self, 'room_group'):
+            await self.channel_layer.group_discard(self.room_group, self.channel_name)
 
     async def receive(self, text_data):
         try:
             data    = json.loads(text_data)
             content = data.get('content', '').strip()
-            user    = self.scope['user']
 
-            if not content or not user.is_authenticated:
+            if not content or self.user is None:
                 return
 
-            msg = await self._save_message(self.room_id, user, content)
+            msg = await self._save_message(self.room_id, self.user, content)
 
             await self.channel_layer.group_send(
                 self.room_group,
                 {
                     'type':       'chat_message',
                     'id':         str(msg.id),
-                    'sender_id':  str(user.id),
-                    'sender':     user.get_full_name(),
+                    'sender_id':  str(self.user.id),
+                    'sender':     self.user.get_full_name(),
                     'content':    content,
                     'created_at': msg.created_at.isoformat(),
                 },
@@ -49,6 +54,30 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     async def chat_message(self, event):
         await self.send(text_data=json.dumps(event))
+
+    @database_sync_to_async
+    def _authenticate(self):
+        try:
+            from urllib.parse import parse_qs
+            query_string = self.scope.get('query_string', b'').decode()
+            params = parse_qs(query_string)
+            token = (params.get('token') or [''])[0]
+            if not token:
+                return None
+            from apps.users.authentication import SupabaseJWTAuthentication
+            from rest_framework.request import Request
+            from django.http import HttpRequest
+            fake_request = HttpRequest()
+            fake_request.META['HTTP_AUTHORIZATION'] = f'Bearer {token}'
+            auth = SupabaseJWTAuthentication()
+            result = auth.authenticate(Request(fake_request))
+            if result is None:
+                return None
+            user, _ = result
+            return user
+        except Exception as exc:
+            logger.warning(f"Chat WS auth failed: {exc}")
+            return None
 
     @database_sync_to_async
     def _save_message(self, room_id, user, content):

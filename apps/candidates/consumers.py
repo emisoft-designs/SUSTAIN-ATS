@@ -77,19 +77,19 @@ class CVProcessingConsumer(AsyncWebsocketConsumer):
             if not token:
                 return None
 
-            import jwt
-            from django.conf import settings
-            from django.contrib.auth import get_user_model
+            from apps.users.authentication import SupabaseJWTAuthentication
+            from rest_framework.request import Request
+            from django.http import HttpRequest
 
-            payload      = jwt.decode(
-                token,
-                settings.SUPABASE_JWT_SECRET,
-                algorithms=['HS256'],
-                audience='authenticated',
-            )
-            User         = get_user_model()
-            supabase_uid = payload.get('sub')
-            return User.objects.get(supabase_uid=supabase_uid)
+            fake_request = HttpRequest()
+            fake_request.META['HTTP_AUTHORIZATION'] = f'Bearer {token}'
+
+            auth   = SupabaseJWTAuthentication()
+            result = auth.authenticate(Request(fake_request))
+            if result is None:
+                return None
+            user, _ = result
+            return user
         except Exception as exc:
             logger.warning(f"WS cv-processing auth failed: {exc}")
             return None

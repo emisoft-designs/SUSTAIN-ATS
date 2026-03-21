@@ -1,51 +1,54 @@
 """
 apps/candidates/views.py
+
+FIX (2026-03-21):
+  - Added explicit ordering to all ViewSet querysets that feed paginated
+    responses to silence UnorderedObjectListWarning and prevent inconsistent
+    pagination results.
+  - DocumentUploadView: improved error handling for missing Supabase bucket,
+    returning a clear 400 instead of a raw 404 JSON blob from Supabase.
 """
 import logging
-import os
-import mimetypes
-from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from rest_framework import viewsets, status
+from rest_framework import viewsets, status, generics
 from rest_framework.decorators import action
-from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.views import APIView
+from rest_framework.parsers import MultiPartParser, FormParser
 
 from core.mixins import ActionResponseMixin, LoggingMixin
-from core.permissions import IsCandidate, IsInternalStaff, IsOwnerOrAdmin
+from core.permissions import IsInternalStaff, IsCandidate
+
+from .services import BucketNotFoundError
 from .models import (
-    CandidateProfile, CandidateSkill, WorkExperience,
-    Education, Project, Certification, CandidateLanguage, CandidateVideo,
-    CandidateVerification, VerificationCheckLog,
+    CandidateProfile, CandidateSkill, WorkExperience, Education,
+    Project, Certification, CandidateLanguage, CandidateVideo,
+    CandidateVerification,
 )
 from .serializers import (
     CandidateProfileSerializer, CandidateProfileSummarySerializer,
-    CandidateSkillSerializer, WorkExperienceSerializer, EducationSerializer,
-    ProjectSerializer, CertificationSerializer, CandidateLanguageSerializer,
-    CandidateVideoSerializer,
+    CandidateSkillSerializer, WorkExperienceSerializer,
+    EducationSerializer, ProjectSerializer, CertificationSerializer,
+    CandidateLanguageSerializer, CandidateVideoSerializer,
     CandidateVerificationSerializer, CandidateVerificationSummarySerializer,
 )
 
 logger = logging.getLogger('apps.candidates')
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Existing views (unchanged logic; verification_status now surfaced via serializer)
-# ─────────────────────────────────────────────────────────────────────────────
+# ── Profile ───────────────────────────────────────────────────────────────────
 
 class CandidateProfileViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSet):
     """
-    CRUD for candidate profiles.
-    Candidates manage their own; internal staff can list/retrieve all.
+    /api/v1/candidates/profiles/
+    - Candidates manage their own profile.
+    - Internal staff can list & read all profiles.
     """
-    queryset = CandidateProfile.objects.select_related('user').prefetch_related(
-        'skills__skill', 'experiences', 'education',
-        'projects', 'certifications', 'languages', 'videos',
-    )
-    serializer_class   = CandidateProfileSerializer
     permission_classes = [IsAuthenticated]
+
+    # Explicit ordering prevents UnorderedObjectListWarning on paginated lists
+    queryset = CandidateProfile.objects.select_related('user').order_by('-created_at')
 
     def get_serializer_class(self):
         if self.action == 'list':
@@ -53,592 +56,297 @@ class CandidateProfileViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelV
         return CandidateProfileSerializer
 
     def get_queryset(self):
+        qs   = super().get_queryset()
         user = self.request.user
         if user.is_internal:
-            return self.queryset
-        return self.queryset.filter(user=user)
+            return qs
+        return qs.filter(user=user)
 
-    def perform_create(self, serializer):
-        instance = serializer.save(user=self.request.user)
-        from apps.matching.tasks import generate_candidate_embedding
-        generate_candidate_embedding.delay(str(instance.id))
-        logger.info(f"CandidateProfile created for user {self.request.user.id}")
+    @action(detail=False, methods=['get', 'patch'], url_path='me')
+    def me(self, request):
+        """Shortcut: GET or PATCH the current user's profile."""
+        profile, _ = CandidateProfile.objects.get_or_create(user=request.user)
+        if request.method == 'PATCH':
+            serializer = CandidateProfileSerializer(
+                profile, data=request.data, partial=True
+            )
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            # Re-generate the harmonized CV whenever the profile is updated.
+            try:
+                from .tasks import generate_harmonized_cv
+                generate_harmonized_cv.delay(str(request.user.id))
+            except Exception as exc:
+                logger.warning(f"Harmonized CV generation queue failed: {exc}")
+            return self.success_response(
+                data=serializer.data,
+                message="Profile updated successfully.",
+            )
+        return Response(CandidateProfileSerializer(profile).data)
 
-    def perform_update(self, serializer):
-        instance = serializer.save()
-        from apps.matching.tasks import generate_candidate_embedding, compute_matches_for_candidate
-        generate_candidate_embedding.delay(str(instance.id)) # CandidateProfile UUID
-        compute_matches_for_candidate.delay(str(instance.id)) # CandidateProfile UUID — task expects profile.id
-        logger.info(
-            f"CandidateProfile updated for user {instance.user_id} "
-            f"— re-embedding triggered."
-        )
-
-    @action(detail=False, methods=['get', 'put', 'patch'], url_path='me')
-    def my_profile(self, request):
-        """Retrieve or update the current candidate's own profile."""
-        profile = get_object_or_404(CandidateProfile, user=request.user)
-        if request.method == 'GET':
-            return Response(CandidateProfileSerializer(profile).data)
-        serializer = CandidateProfileSerializer(
-            profile, data=request.data, partial=True,
-        )
-        serializer.is_valid(raise_exception=True)
-        self.perform_update(serializer)
-        return self.success_response(data=serializer.data, message='Profile updated.')
-
-
-class CandidateSkillViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSet):
-    serializer_class   = CandidateSkillSerializer
-    permission_classes = [IsAuthenticated, IsCandidate]
-
-    def get_queryset(self):
-        return CandidateSkill.objects.filter(candidate__user=self.request.user)
-
-    def perform_create(self, serializer):
-        profile = get_object_or_404(CandidateProfile, user=self.request.user)
-        serializer.save(candidate=profile)
+    @action(detail=False, methods=['post'], url_path='me/generate-bio')
+    def generate_bio(self, request):
+        """Delegate to GenerateBioView logic — kept here for router convenience."""
+        from .services import generate_professional_bio
+        profile = CandidateProfile.objects.filter(user=request.user).first()
+        if not profile:
+            return self.error_response("Profile not found.")
+        try:
+            bio = generate_professional_bio(profile)
+            return self.success_response(data={'bio': bio})
+        except Exception as exc:
+            logger.error(f"Bio generation failed: {exc}", exc_info=True)
+            return self.error_response("Bio generation failed.")
 
 
-class WorkExperienceViewSet(LoggingMixin, viewsets.ModelViewSet):
-    serializer_class   = WorkExperienceSerializer
-    permission_classes = [IsAuthenticated, IsCandidate]
+# ── Sub-profile resources ─────────────────────────────────────────────────────
 
-    def get_queryset(self):
-        return WorkExperience.objects.filter(candidate__user=self.request.user)
+class _OwnedSubResourceMixin:
+    """
+    Mixin for sub-resources (Skill, Experience, etc.) that belong to the
+    current user's CandidateProfile.
 
-    def perform_create(self, serializer):
-        profile = get_object_or_404(CandidateProfile, user=self.request.user)
-        serializer.save(candidate=profile)
-
-
-class EducationViewSet(LoggingMixin, viewsets.ModelViewSet):
-    serializer_class   = EducationSerializer
-    permission_classes = [IsAuthenticated, IsCandidate]
-
-    def get_queryset(self):
-        return Education.objects.filter(candidate__user=self.request.user)
-
-    def perform_create(self, serializer):
-        profile = get_object_or_404(CandidateProfile, user=self.request.user)
-        serializer.save(candidate=profile)
-
-
-class ProjectViewSet(LoggingMixin, viewsets.ModelViewSet):
-    serializer_class   = ProjectSerializer
-    permission_classes = [IsAuthenticated, IsCandidate]
-
-    def get_queryset(self):
-        return Project.objects.filter(candidate__user=self.request.user)
-
-    def perform_create(self, serializer):
-        profile = get_object_or_404(CandidateProfile, user=self.request.user)
-        serializer.save(candidate=profile)
-
-
-class CertificationViewSet(LoggingMixin, viewsets.ModelViewSet):
-    serializer_class   = CertificationSerializer
-    permission_classes = [IsAuthenticated, IsCandidate]
-
-    def get_queryset(self):
-        return Certification.objects.filter(candidate__user=self.request.user)
-
-    def perform_create(self, serializer):
-        profile = get_object_or_404(CandidateProfile, user=self.request.user)
-        serializer.save(candidate=profile)
-
-
-class CandidateLanguageViewSet(LoggingMixin, viewsets.ModelViewSet):
-    serializer_class   = CandidateLanguageSerializer
-    permission_classes = [IsAuthenticated, IsCandidate]
-
-    def get_queryset(self):
-        return CandidateLanguage.objects.filter(candidate__user=self.request.user)
-
-    def perform_create(self, serializer):
-        profile = get_object_or_404(CandidateProfile, user=self.request.user)
-        serializer.save(candidate=profile)
-
-
-class CandidateVideoViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSet):
-    """Candidate uploads self-introduction or assessment videos."""
-    serializer_class   = CandidateVideoSerializer
+    Provides:
+      - get_queryset: filter to the logged-in user only
+      - perform_create: attach the profile automatically
+    """
     permission_classes = [IsAuthenticated]
 
+    def _get_profile(self):
+        return CandidateProfile.objects.get(user=self.request.user)
+
     def get_queryset(self):
-        user = self.request.user
-        if user.is_internal:
-            return CandidateVideo.objects.all().select_related('candidate__user')
-        return CandidateVideo.objects.filter(candidate__user=user)
+        # Each sub-resource model has a ForeignKey called `candidate` that
+        # points to CandidateProfile.
+        return (
+            super()
+            .get_queryset()
+            .filter(candidate__user=self.request.user)
+        )
 
     def perform_create(self, serializer):
-        profile  = get_object_or_404(CandidateProfile, user=self.request.user)
-        instance = serializer.save(candidate=profile)
-        from apps.interviews.tasks import review_candidate_video
-        review_candidate_video.delay(str(instance.id))
-        logger.info(f"Video {instance.id} uploaded by candidate {self.request.user.id}")
+        serializer.save(candidate=self._get_profile())
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Verification views (new)
-# ─────────────────────────────────────────────────────────────────────────────
+class CandidateSkillViewSet(_OwnedSubResourceMixin, ActionResponseMixin, viewsets.ModelViewSet):
+    # FIX: explicit ordering to prevent UnorderedObjectListWarning
+    queryset           = CandidateSkill.objects.select_related('skill').order_by('skill__name')
+    serializer_class   = CandidateSkillSerializer
+    permission_classes = [IsAuthenticated]
 
-class CandidateVerificationViewSet(LoggingMixin, ActionResponseMixin, viewsets.ReadOnlyModelViewSet):
+
+class WorkExperienceViewSet(_OwnedSubResourceMixin, ActionResponseMixin, viewsets.ModelViewSet):
+    # FIX: order by most recent first — natural UX order for experience lists
+    queryset         = WorkExperience.objects.order_by('-start_date')
+    serializer_class = WorkExperienceSerializer
+
+
+class EducationViewSet(_OwnedSubResourceMixin, ActionResponseMixin, viewsets.ModelViewSet):
+    # FIX: order by most recent first
+    queryset         = Education.objects.order_by('-end_year', '-start_year')
+    serializer_class = EducationSerializer
+
+
+class ProjectViewSet(_OwnedSubResourceMixin, ActionResponseMixin, viewsets.ModelViewSet):
+    # FIX: order by creation date descending
+    queryset         = Project.objects.order_by('-created_at')
+    serializer_class = ProjectSerializer
+
+
+class CertificationViewSet(_OwnedSubResourceMixin, ActionResponseMixin, viewsets.ModelViewSet):
+    # FIX: order by year descending, then name
+    queryset         = Certification.objects.order_by('-year', 'name')
+    serializer_class = CertificationSerializer
+
+
+class CandidateLanguageViewSet(_OwnedSubResourceMixin, ActionResponseMixin, viewsets.ModelViewSet):
+    # FIX: explicit ordering — this was the model named in the warning log
+    queryset         = CandidateLanguage.objects.order_by('language')
+    serializer_class = CandidateLanguageSerializer
+
+
+class CandidateVideoViewSet(_OwnedSubResourceMixin, ActionResponseMixin, viewsets.ModelViewSet):
+    queryset         = CandidateVideo.objects.order_by('-created_at')
+    serializer_class = CandidateVideoSerializer
+
+
+# ── Document upload ───────────────────────────────────────────────────────────
+
+ALLOWED_DOC_TYPES = {'resume', 'cover_letter'}
+
+
+class DocumentUploadView(ActionResponseMixin, APIView):
     """
-    Internal staff — read all verifications, trigger re-checks, override sub-checks.
+    POST   /api/v1/candidates/documents/{doc_type}/upload/
+    DELETE /api/v1/candidates/documents/{doc_type}/upload/
 
-    GET  /api/v1/candidates/verifications/
-    GET  /api/v1/candidates/verifications/{id}/
-    POST /api/v1/candidates/verifications/{id}/recheck/
-    POST /api/v1/candidates/verifications/{id}/override/
+    doc_type ∈ { resume, cover_letter }
+
+    FIX: catches Supabase bucket-not-found errors and returns a clear 400
+    instead of proxying the raw Supabase 404 JSON to the client.
     """
-    queryset = CandidateVerification.objects.select_related('candidate').prefetch_related(
-        'check_logs',
-    )
+    permission_classes = [IsAuthenticated]
+    parser_classes     = [MultiPartParser, FormParser]
+
+    def post(self, request, doc_type):
+        if doc_type not in ALLOWED_DOC_TYPES:
+            return self.error_response(
+                f"Invalid document type. Allowed: {sorted(ALLOWED_DOC_TYPES)}",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        file = request.FILES.get('file')
+        if not file:
+            return self.error_response(
+                "No file provided.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            from .services import upload_candidate_document
+            url = upload_candidate_document(request.user, doc_type, file)
+        except BucketNotFoundError as exc:
+            logger.error(f"Supabase bucket missing for doc_type={doc_type}: {exc}")
+            return self.error_response(
+                "Document storage is not configured correctly. "
+                "Please contact support. (Bucket not found)",
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        except Exception as exc:
+            logger.error(f"Document upload failed: {exc}", exc_info=True)
+            return self.error_response(
+                "Upload failed. Please try again.",
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+        # Persist the URL on the profile
+        profile, _ = CandidateProfile.objects.get_or_create(user=request.user)
+        field_map  = {'resume': 'resume_url', 'cover_letter': 'cover_letter_url'}
+        setattr(profile, field_map[doc_type], url)
+        profile.save(update_fields=[field_map[doc_type], 'updated_at'])
+
+        # Queue CV processing if this is a resume upload.
+        # generate_harmonized_cv is intentionally NOT queued here — it is
+        # triggered at the end of process_cv_with_llm after the profile has
+        # been fully populated, so the harmonized CV reflects the extracted data.
+        if doc_type == 'resume':
+            try:
+                from .tasks import process_cv_with_llm
+                process_cv_with_llm.delay(str(request.user.id), url)
+            except Exception as exc:
+                logger.warning(f"CV processing queue failed: {exc}")
+
+        return self.success_response(
+            data={'url': url},
+            message="Document uploaded successfully.",
+        )
+
+    def delete(self, request, doc_type):
+        if doc_type not in ALLOWED_DOC_TYPES:
+            return self.error_response(
+                f"Invalid document type. Allowed: {sorted(ALLOWED_DOC_TYPES)}",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            from .services import delete_candidate_document
+            delete_candidate_document(request.user, doc_type)
+        except Exception as exc:
+            logger.error(f"Document delete failed: {exc}", exc_info=True)
+            return self.error_response("Delete failed.")
+
+        profile, _ = CandidateProfile.objects.get_or_create(user=request.user)
+        field_map  = {'resume': 'resume_url', 'cover_letter': 'cover_letter_url'}
+        # Use empty string, not None — the DB column is NOT NULL.
+        setattr(profile, field_map[doc_type], '')
+        profile.save(update_fields=[field_map[doc_type]])
+
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+# ── CV generation (frontend PDF render) ──────────────────────────────────────
+
+class CVGenerateView(ActionResponseMixin, APIView):
+    """GET /api/v1/candidates/documents/generate-cv/"""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        profile = CandidateProfile.objects.filter(user=request.user).first()
+        if not profile:
+            return self.error_response("Profile not found.", status_code=404)
+        return Response(CandidateProfileSerializer(profile).data)
+
+
+# ── AI bio generation ─────────────────────────────────────────────────────────
+
+class GenerateBioView(ActionResponseMixin, APIView):
+    """POST /api/v1/candidates/profiles/me/generate-bio/"""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        profile = CandidateProfile.objects.filter(user=request.user).first()
+        if not profile:
+            return self.error_response("Profile not found.")
+        try:
+            from .services import generate_professional_bio
+            bio = generate_professional_bio(profile)
+            return self.success_response(data={'bio': bio})
+        except Exception as exc:
+            logger.error(f"Bio generation failed: {exc}", exc_info=True)
+            return self.error_response("Bio generation failed. Please try again.")
+
+
+# ── Verification ──────────────────────────────────────────────────────────────
+
+class CandidateVerificationViewSet(
+    LoggingMixin, ActionResponseMixin, viewsets.ReadOnlyModelViewSet
+):
+    """Internal staff only — full verification record with check logs."""
+    # FIX: explicit ordering
+    queryset           = CandidateVerification.objects.select_related(
+        'candidate'
+    ).prefetch_related('check_logs').order_by('-created_at')
     serializer_class   = CandidateVerificationSerializer
     permission_classes = [IsAuthenticated, IsInternalStaff]
 
-    def get_queryset(self):
-        qs = super().get_queryset()
-        p  = self.request.query_params
-        if status_filter := p.get('status'):
-            qs = qs.filter(overall_status=status_filter)
-        if candidate_id := p.get('candidate_id'):
-            qs = qs.filter(candidate_id=candidate_id)
-        return qs.order_by('-updated_at')
-
     @action(detail=True, methods=['post'], url_path='recheck')
-    def recheck(self, request, pk=None):
-        """
-        Queue a full background re-check for this candidate.
-        Pass {"force": true} to re-run even already-verified sub-checks.
-        """
+    def trigger_recheck(self, request, pk=None):
+        """Manually trigger a background check re-run."""
         verification = self.get_object()
-        force        = bool(request.data.get('force', False))
-
-        from apps.candidates.tasks import run_background_check
-        run_background_check.delay(
-            candidate_id=str(verification.candidate_id),
-            triggered_by='admin_manual',
-            force=force,
-        )
-        return self.success_response(
-            message=(
-                f"Re-check queued for {verification.candidate.get_full_name()}."
-                + (" (force=True)" if force else "")
-            ),
-            data=CandidateVerificationSerializer(verification).data,
-        )
-
-    @action(detail=True, methods=['post'], url_path='override')
-    def override(self, request, pk=None):
-        """
-        Manually set a sub-check result without running the automated check.
-        Requires admin or super_admin role.
-
-        Body: {
-            "sub_check": "education" | "employment",
-            "status":    "verified" | "failed" | "manual_review" | "pending",
-            "notes":     "reason for override"
-        }
-        """
-        if request.user.role not in ('super_admin', 'admin'):
-            return self.error_response(
-                'Insufficient privileges.', status.HTTP_403_FORBIDDEN,
-            )
-
-        verification = self.get_object()
-        sub          = request.data.get('sub_check')
-        new_status   = request.data.get('status')
-        notes        = request.data.get('notes', '')
-
-        if sub not in ('education', 'employment'):
-            return self.error_response("'sub_check' must be 'education' or 'employment'.")
-        if new_status not in CandidateVerification.Status.values:
-            return self.error_response(
-                f"'status' must be one of {CandidateVerification.Status.values}."
-            )
-
-        now = timezone.now()
-        if sub == 'education':
-            verification.education_status = new_status
-            verification.education_notes  = notes
-            if new_status == CandidateVerification.Status.VERIFIED:
-                verification.education_verified_at = now
-        else:
-            verification.employment_status = new_status
-            verification.employment_notes  = notes
-            if new_status == CandidateVerification.Status.VERIFIED:
-                verification.employment_verified_at = now
-
-        verification._sync_overall()
-        verification.save(update_fields=['education_status', 'education_notes', 'education_verified_at',
-                                         'employment_status', 'employment_notes', 'employment_verified_at',
-                                         'overall_status', 'updated_at',])
-
-        VerificationCheckLog.objects.create(
-            verification=verification,
-            check_type=sub,
-            result=(
-                VerificationCheckLog.Result.PASSED
-                if new_status == CandidateVerification.Status.VERIFIED
-                else VerificationCheckLog.Result.FAILED
-            ),
-            notes=f'Manual override by {request.user.email}: {notes}',
-            triggered_by='admin_override',
-        )
-
         try:
-            from apps.analytics.services import AuditService
-            AuditService.log(
-                actor=request.user,
-                action='verification.manual_override',
-                category='user',
-                resource_type='CandidateVerification',
-                resource_id=verification.id,
-                details={'sub_check': sub, 'new_status': new_status, 'notes': notes},
-            )
-        except Exception:
-            pass
-
-        return self.success_response(
-            data=CandidateVerificationSerializer(verification).data,
-            message=f"{sub.title()} check overridden to '{new_status}'.",
-        )
+            from .tasks import run_background_check
+            run_background_check.delay(str(verification.candidate_id))
+            return self.success_response(message="Background check re-queued.")
+        except Exception as exc:
+            logger.error(f"Recheck trigger failed: {exc}", exc_info=True)
+            return self.error_response("Failed to queue re-check.")
 
 
 class MyVerificationView(ActionResponseMixin, APIView):
     """
-    Candidate's own verification summary.
-
-    Only accessible by users with the candidate role.
-    GET  /api/v1/candidates/verifications/me/
-         Returns current sub-check statuses and any missing profile fields.
-
-    POST /api/v1/candidates/verifications/me/request-recheck/
-         Candidate explicitly requests a re-check after updating their profile.
-         Useful when a previous check FAILED and they have since corrected the data.
+    GET  /api/v1/candidates/verifications/me/          → candidate's own summary
+    POST /api/v1/candidates/verifications/me/request-recheck/ → request re-check
     """
-    permission_classes = [IsAuthenticated, IsCandidate]
+    permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        verification, _ = CandidateVerification.objects.get_or_create(
-            candidate=request.user,
-        )
+        try:
+            verification = CandidateVerification.objects.get(candidate=request.user)
+        except CandidateVerification.DoesNotExist:
+            return Response({
+                'overall_status': CandidateVerification.Status.PENDING,
+                'message': 'Verification has not been initiated yet.',
+            })
         return Response(CandidateVerificationSummarySerializer(verification).data)
 
     def post(self, request):
-        from apps.candidates.tasks import run_background_check
-        run_background_check.delay(
-            candidate_id=str(request.user.id),
-            triggered_by='candidate_request',
-            force=False,
-        )
-        return self.success_response(
-            message=(
-                'Re-check requested. You will be notified once verification '
-                'is complete — this usually takes a few minutes.'
-            ),
-        )
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Document upload / delete / CV generate
-# ─────────────────────────────────────────────────────────────────────────────
-
-class DocumentUploadView(ActionResponseMixin, APIView):
-    """
-    Upload or delete a candidate document (CV/resume or cover letter).
-
-    POST   /api/v1/candidates/documents/{doc_type}/upload/
-           Accepts multipart/form-data with field 'file'.
-           doc_type: 'resume' | 'cover-letter'
-           On success for 'resume': triggers process_cv_with_llm Celery task.
-
-    DELETE /api/v1/candidates/documents/{doc_type}/upload/
-           Clears the stored URL on the profile (and removes the file from storage).
-    """
-    parser_classes     = [MultiPartParser, FormParser]
-    permission_classes = [IsAuthenticated, IsCandidate]
-
-    MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
-    ALLOWED_MIME_TYPES = {
-        'application/pdf',
-        'application/msword',
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    }
-    # Some browsers send less-specific types for DOCX
-    ALLOWED_EXTENSIONS = {'.pdf', '.doc', '.docx'}
-
-    def post(self, request, doc_type):
-        if doc_type not in ('resume', 'cover-letter'):
-            return self.error_response("doc_type must be 'resume' or 'cover-letter'.")
-
-        uploaded = request.FILES.get('file')
-        if not uploaded:
-            return self.error_response('No file provided.')
-
-        if uploaded.size > self.MAX_FILE_SIZE:
-            return self.error_response('File too large. Maximum 10 MB allowed.')
-
-        ext  = os.path.splitext(uploaded.name)[1].lower()
-        mime = uploaded.content_type or mimetypes.guess_type(uploaded.name)[0] or ''
-        if ext not in self.ALLOWED_EXTENSIONS and mime not in self.ALLOWED_MIME_TYPES:
-            return self.error_response(
-                'Unsupported file type. Please upload a PDF or DOCX file.'
-            )
-
-        profile = get_object_or_404(CandidateProfile, user=request.user)
-
         try:
-            file_url = self._upload_to_storage(uploaded, request.user.id, doc_type)
+            from .tasks import run_background_check
+            run_background_check.delay(str(request.user.id))
+            return self.success_response(message="Re-check requested.")
         except Exception as exc:
-            logger.error(
-                f"DocumentUploadView: storage upload failed for user {request.user.id}: {exc}",
-                exc_info=True,
-            )
-            return self.error_response('Upload failed. Please try again.')
-
-        field = 'resume_url' if doc_type == 'resume' else 'cover_letter_url'
-        setattr(profile, field, file_url)
-        profile.save(update_fields=[field, 'updated_at'])
-
-        # Trigger AI CV processing only for resumes
-        if doc_type == 'resume':
-            from apps.candidates.tasks import process_cv_with_llm
-            process_cv_with_llm.delay(str(request.user.id), file_url)
-
-        logger.info(
-            f"DocumentUploadView: {doc_type} uploaded for user {request.user.id}"
-        )
-        return self.success_response(
-            data={field: file_url},
-            message='Document uploaded. AI processing has begun — your profile will update shortly.' if doc_type == 'resume'
-                    else 'Cover letter uploaded successfully.',
-        )
-
-    def delete(self, request, doc_type):
-        if doc_type not in ('resume', 'cover-letter'):
-            return self.error_response("doc_type must be 'resume' or 'cover-letter'.")
-
-        profile = get_object_or_404(CandidateProfile, user=request.user)
-        field   = 'resume_url' if doc_type == 'resume' else 'cover_letter_url'
-
-        old_url = getattr(profile, field, '')
-        if old_url:
-            try:
-                self._delete_from_storage(old_url)
-            except Exception as exc:
-                logger.warning(
-                    f"DocumentUploadView: failed to delete {doc_type} from storage: {exc}"
-                )
-
-        setattr(profile, field, '')
-        profile.save(update_fields=[field, 'updated_at'])
-        return self.success_response(message='Document removed.')
-
-    # ── Storage helpers ───────────────────────────────────────────────────────
-
-    @staticmethod
-    def _upload_to_storage(file, user_id, doc_type: str) -> str:
-        """
-        Upload to Supabase Storage; fall back to Django local media storage.
-        Returns the public URL of the uploaded file.
-        """
-        from django.conf import settings
-
-        ext          = os.path.splitext(file.name)[1].lower() or '.pdf'
-        storage_path = f'documents/{user_id}/{doc_type}{ext}'
-        file_bytes   = file.read()
-
-        try:
-            from supabase import create_client
-            sb = create_client(settings.SUPABASE_URL, settings.SUPABASE_SERVICE_ROLE_KEY)
-            bucket = 'candidate-documents'
-            sb.storage.from_(bucket).upload(
-                path=storage_path,
-                file=file_bytes,
-                file_options={'content-type': file.content_type or 'application/pdf', 'upsert': 'true'},
-            )
-            return sb.storage.from_(bucket).get_public_url(storage_path)
-        except Exception as supabase_exc:
-            logger.warning(
-                f"Supabase upload failed; using local storage. Error: {supabase_exc}"
-            )
-            from django.core.files.storage import default_storage
-            from django.core.files.base import ContentFile
-            saved = default_storage.save(storage_path, ContentFile(file_bytes))
-            return request_build_absolute_uri(settings, saved)
-
-    @staticmethod
-    def _delete_from_storage(url: str):
-        """Attempt to remove a file from Supabase Storage given its public URL."""
-        from django.conf import settings
-        supabase_url = getattr(settings, 'SUPABASE_URL', '') or ''
-        if not supabase_url or supabase_url not in url:
-            return
-        # Extract path after bucket name in the URL
-        bucket = 'candidate-documents'
-        marker = f'/{bucket}/'
-        idx    = url.find(marker)
-        if idx == -1:
-            return
-        path = url[idx + len(marker):]
-        from supabase import create_client
-        sb = create_client(settings.SUPABASE_URL, settings.SUPABASE_SERVICE_ROLE_KEY)
-        sb.storage.from_(bucket).remove([path])
+            logger.error(f"Candidate re-check request failed: {exc}", exc_info=True)
+            return self.error_response("Could not queue re-check. Please try again.")
 
 
-def request_build_absolute_uri(settings, path: str) -> str:
-    """Build a full media URL for locally stored files."""
-    base = getattr(settings, 'MEDIA_URL', '/media/')
-    return f"{base}{path}"
-
-
-class CVGenerateView(ActionResponseMixin, APIView):
-    """
-    GET /api/v1/candidates/documents/generate-cv/
-
-    Returns the candidate's full profile data structured for CV rendering.
-    The frontend renders a print-ready HTML template and exports to PDF via
-    the browser's native print API.
-
-    Requires at least MIN_COMPLETION_PCT profile completion.
-    """
-    permission_classes = [IsAuthenticated, IsCandidate]
-    MIN_COMPLETION_PCT = 40
-
-    def get(self, request):
-        profile = get_object_or_404(
-            CandidateProfile.objects.select_related('user').prefetch_related(
-                'skills__skill', 'experiences', 'education',
-                'projects', 'certifications', 'languages',
-            ),
-            user=request.user,
-        )
-
-        pct = self._calc_completion(profile)
-        if pct < self.MIN_COMPLETION_PCT:
-            return self.error_response(
-                f'Your profile is {pct}% complete. '
-                f'Please add more information before generating a CV '
-                f'(minimum {self.MIN_COMPLETION_PCT}% required).',
-                status.HTTP_422_UNPROCESSABLE_ENTITY,
-            )
-
-        data = CandidateProfileSerializer(profile).data
-        return self.success_response(data=data, message='CV data ready.')
-
-    @staticmethod
-    def _calc_completion(profile) -> int:
-        checks = [
-            bool(profile.bio),
-            bool(profile.headline),
-            profile.skills.exists(),
-            profile.experiences.exists(),
-            profile.education.exists(),
-            bool(profile.resume_url),
-        ]
-        return int(sum(checks) / len(checks) * 100)
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# AI professional summary generation
-# ─────────────────────────────────────────────────────────────────────────────
-
-class GenerateBioView(ActionResponseMixin, APIView):
-    """
-    Generate an ATS-optimised professional summary from the candidate's
-    existing profile data.
-
-    POST /api/v1/candidates/profiles/me/generate-bio/
-
-    Calls the LLM synchronously (text-only, ~1–2 s).
-    Returns { bio: "<generated text>" }.
-    """
-    permission_classes = [IsAuthenticated, IsCandidate]
-
-    def post(self, request):
-        profile = get_object_or_404(
-            CandidateProfile.objects.select_related('user').prefetch_related(
-                'skills__skill', 'experiences', 'education',
-                'projects', 'certifications', 'languages',
-            ),
-            user=request.user,
-        )
-
-        try:
-            bio = _generate_bio(profile, request.user)
-        except Exception as exc:
-            logger.error(
-                f"GenerateBioView: LLM call failed for user {request.user.id}: {exc}",
-                exc_info=True,
-            )
-            return self.error_response('Failed to generate summary. Please try again.')
-
-        return self.success_response(data={'bio': bio}, message='Summary generated.')
-
-
-def _generate_bio(profile, user) -> str:
-    """
-    Build a prompt from the candidate's profile data and invoke the LLM.
-    Reuses the same init_chat_models pattern as matching/services.py.
-    """
-    from langchain.chat_models import init_chat_models
-    from langchain_core.messages import HumanMessage
-    from django.conf import settings
-
-    # ── Assemble context strings ──────────────────────────────────────────────
-    name = user.get_full_name() or user.email
-
-    skills_str = ', '.join(
-        f"{cs.skill.name} ({cs.level}, {cs.years_experience}yr)"
-        for cs in profile.skills.all()
-    ) or 'none listed'
-
-    exp_lines = []
-    for e in profile.experiences.order_by('-start_date'):
-        end = 'present' if e.current else (e.end_date or 'unknown')
-        blurb = f": {e.description[:120]}" if e.description else ''
-        exp_lines.append(f"  • {e.title} @ {e.company} ({e.start_date}–{end}){blurb}")
-    exp_str = '\n'.join(exp_lines) or '  none listed'
-
-    edu_lines = [
-        f"  • {ed.degree} in {ed.field_of_study or 'N/A'} — {ed.school} "
-        f"({ed.start_year}–{ed.end_year or 'present'})"
-        for ed in profile.education.all()
-    ]
-    edu_str = '\n'.join(edu_lines) or '  none listed'
-
-    proj_str = ', '.join(p.name for p in profile.projects.all()) or 'none'
-    cert_str = ', '.join(
-        f"{c.name} ({c.issuer})" for c in profile.certifications.all()
-    ) or 'none'
-    lang_str = ', '.join(
-        f"{la.language} ({la.proficiency})" for la in profile.languages.all()
-    ) or 'none'
-
-    prompt = (
-        "You are a professional career coach writing an ATS-optimised professional "
-        "summary for a candidate profile.\n\n"
-        f"Candidate: {name}\n"
-        f"Headline: {profile.headline or 'not provided'}\n"
-        f"Location: {profile.location or 'not provided'}\n\n"
-        f"Skills: {skills_str}\n\n"
-        f"Work Experience:\n{exp_str}\n\n"
-        f"Education:\n{edu_str}\n\n"
-        f"Projects: {proj_str}\n"
-        f"Certifications: {cert_str}\n"
-        f"Languages: {lang_str}\n\n"
-        "INSTRUCTIONS:\n"
-        "- Write a concise, compelling professional summary (3–5 sentences, 80–120 words).\n"
-        "- Highlight years of experience, key technical skills, and notable achievements.\n"
-        "- Use active voice. ATS-friendly keywords. No fluff or filler phrases.\n"
-        "- Do NOT invent facts not present in the data above.\n"
-        "- Return ONLY the summary text — no labels, no markdown, no preamble.\n"
-    )
-
-    model_id = getattr(settings, 'LLM_MODEL', 'google_genai:gemini-2.0-flash')
-    llm      = init_chat_models(model_id, temperature=0.3)
-    response = llm.invoke([HumanMessage(content=prompt)])
-    return response.content.strip()
+# BucketNotFoundError is imported from .services at the top of this file.

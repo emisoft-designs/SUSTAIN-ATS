@@ -322,13 +322,13 @@ class AIChatView(APIView):
             return Response({'detail': 'message is required.'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            from langchain.chat_models import init_chat_models
+            from langchain.chat_models import init_chat_model
             from langchain_core.messages import SystemMessage, HumanMessage
             from langchain_core.output_parsers import JsonOutputParser
             from django.conf import settings
 
             model_id = getattr(settings, 'LLM_MODEL', 'google_genai:gemini-2.5-flash')
-            llm = init_chat_models(model_id, temperature=0.4)
+            llm = init_chat_model(model_id, temperature=0.4)
 
             system_prompt = """You are an expert AI Interview Assistant for SUSTAIN, an EU-funded STEM talent placement programme.
 You help interviewers generate tailored interview questions, assess candidate suitability, and provide interview guidance.

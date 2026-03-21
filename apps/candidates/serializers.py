@@ -25,10 +25,15 @@ class CandidateSkillSerializer(serializers.ModelSerializer):
         fields = ['id', 'skill', 'skill_id', 'skill_name', 'level', 'years_experience']
 
     def validate(self, attrs):
-        if not attrs.get('skill_id') and not attrs.get('skill_name'):
-            raise serializers.ValidationError(
-                'Provide either skill_id (UUID) or skill_name.'
-            )
+        # On PATCH (partial=True) the skill identity fields are optional —
+        # the caller is only updating level / years_experience on an existing
+        # CandidateSkill record, so there is no need to re-supply skill_id or
+        # skill_name.  We only require them when creating a new record (POST).
+        if not self.partial:
+            if not attrs.get('skill_id') and not attrs.get('skill_name'):
+                raise serializers.ValidationError(
+                    'Provide either skill_id (UUID) or skill_name.'
+                )
         return attrs
 
     def create(self, validated_data):
@@ -50,6 +55,13 @@ class CandidateSkillSerializer(serializers.ModelSerializer):
             )
 
         return CandidateSkill.objects.create(skill=skill, **validated_data)
+
+    def update(self, instance, validated_data):
+        # skill_id and skill_name are ignored on update — the skill FK is
+        # immutable once the CandidateSkill record has been created.
+        validated_data.pop('skill_id',   None)
+        validated_data.pop('skill_name', None)
+        return super().update(instance, validated_data)
 
 
 class WorkExperienceSerializer(serializers.ModelSerializer):
@@ -119,14 +131,14 @@ class CandidateProfileSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'full_name', 'email', 'headline', 'bio', 'phone', 'location',
             'website', 'github', 'linkedin', 'twitter', 'avatar_url',
-            'total_experience_years', 'resume_url', 'cover_letter_url',
+            'total_experience_years', 'resume_url', 'cover_letter_url', 'harmonized_cv_url',
             'is_open_to_work', 'notice_period_days', 'profile_completed',
             'skills', 'experiences', 'education', 'projects',
             'certifications', 'languages', 'videos',
             'verification_status',
             'created_at', 'updated_at',
         ]
-        read_only_fields = ['id', 'profile_completed', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'profile_completed', 'harmonized_cv_url', 'created_at', 'updated_at']
 
     def get_verification_status(self, obj) -> str:
         try:
@@ -191,8 +203,8 @@ class CandidateVerificationSerializer(serializers.ModelSerializer):
                             'employment_status', 'employment_verified_at', 'employment_notes',
                             'overall_status', 'last_checked_at',
                             'is_fully_verified', 'has_missing_data',
-                            'check_logs', 'created_at', 'updated_at',       
-                        ]   # Explicit copy — avoids shared mutable reference with fields         
+                            'check_logs', 'created_at', 'updated_at',
+                        ]   # Explicit copy — avoids shared mutable reference with fields
 
     def get_candidate_name(self, obj):
         return obj.candidate.get_full_name()
