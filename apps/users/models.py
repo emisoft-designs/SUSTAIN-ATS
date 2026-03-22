@@ -78,10 +78,6 @@ class Account(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
         INTERVIEWER     = "interviewer",    "Interviewer"
         CANDIDATE       = "candidate",      "Candidate"
 
-    # Supabase Auth link — the UUID from auth.users.id (JWT sub claim)
-    # null=True only for Django admin superusers who bypass Supabase
-    # supabase_uid = models.UUIDField(unique=True, null=True, blank=True, db_index=True)
-
     # Explicit UUID primary key — must be declared here since AbstractBaseUser
     # does not provide one and we cannot inherit UUIDModel directly.
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -121,6 +117,13 @@ class Account(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
         db_table = "users"
         verbose_name = "User"
         verbose_name_plural = "Users"
+        indexes = [
+            # Used by cleanup_pending_deletions Celery task — filters both columns together
+            models.Index(
+                fields=["is_pending_deletion", "deletion_scheduled_at"],
+                name="users_pending_deletion_idx",
+            ),
+        ]
 
     def __str__(self):
         return self.email
@@ -247,7 +250,18 @@ class UserPreference(models.Model):
             'show_phone':             False,
             'allow_recruiter_contact': role == 'candidate',
         }
-        job_alerts = {'alerts_enabled': True, 'keywords': [], 'location': '', 'job_type': '', 'experience_level': '', 'min_salary': 0} if role == 'candidate' else {}
+        job_alerts = (
+            {
+                'alerts_enabled':   True,
+                'keywords':         [],
+                'location':         '',
+                'job_type':         '',
+                'experience_level': '',
+                'min_salary':       0,
+            }
+            if role == 'candidate'
+            else {}
+        )
         return {
             'theme':                 cls.Theme.SYSTEM,
             'language':              cls.Language.EN,

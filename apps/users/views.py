@@ -28,8 +28,12 @@ Required settings additions:
 """
 
 import logging
+import time
+
+import jwt as pyjwt
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ObjectDoesNotExist
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -38,6 +42,7 @@ from rest_framework.views import APIView
 
 from core.permissions import IsAdminUser
 from core.pagination import StandardPagination
+from .models import UserPreference
 from .services import AuthService, AccountDeletionService
 from .serializers import (
     UserSerializer, UserUpdateSerializer, RegisterSerializer,
@@ -331,39 +336,44 @@ def _get_role_profile(user):
     """
     Return serialized role-specific profile data, or None if not found.
     All imports are lazy to prevent circular imports at startup.
+    Uses filter().first() instead of get() to avoid DoesNotExist exceptions
+    on missing profiles — returns None gracefully instead.
     """
     try:
         if user.role == 'candidate':
             from apps.candidates.models import CandidateProfile
             from apps.candidates.serializers import CandidateProfileSummarySerializer
-            profile = CandidateProfile.objects.get(user=user)
-            return CandidateProfileSummarySerializer(profile).data
+            profile = CandidateProfile.objects.filter(user=user).first()
+            return CandidateProfileSummarySerializer(profile).data if profile else None
 
         elif user.role == 'recruiter':
             from apps.recruiters.models import RecruiterProfile
             from apps.recruiters.serializers import RecruiterProfileSerializer
-            profile = RecruiterProfile.objects.get(user=user)
-            return RecruiterProfileSerializer(profile).data
+            profile = RecruiterProfile.objects.filter(user=user).first()
+            return RecruiterProfileSerializer(profile).data if profile else None
 
         elif user.role == 'interviewer':
             from apps.interviews.models import InterviewerProfile
             from apps.interviews.serializers import InterviewerProfileSerializer
-            profile = InterviewerProfile.objects.get(user=user)
-            return InterviewerProfileSerializer(profile).data
+            profile = InterviewerProfile.objects.filter(user=user).first()
+            return InterviewerProfileSerializer(profile).data if profile else None
 
         elif user.role == 'board':
             from apps.analytics.models import BoardMemberProfile
             from apps.analytics.serializers import BoardMemberProfileSerializer
-            profile = BoardMemberProfile.objects.get(user=user)
-            return BoardMemberProfileSerializer(profile).data
+            profile = BoardMemberProfile.objects.filter(user=user).first()
+            return BoardMemberProfileSerializer(profile).data if profile else None
 
         elif user.role in ('admin', 'super_admin'):
             from apps.admins.models import AdminProfile
             from apps.admins.serializers import AdminProfileSerializer
-            profile = AdminProfile.objects.get(user=user)
-            return AdminProfileSerializer(profile).data
+            profile = AdminProfile.objects.filter(user=user).first()
+            return AdminProfileSerializer(profile).data if profile else None
 
-    except Exception:
+    except ObjectDoesNotExist:
+        return None
+    except Exception as exc:
+        logger.warning("get_role_profile_error", extra={"user_id": str(user.id), "error": str(exc)})
         return None
 
 
@@ -381,9 +391,6 @@ def _try_silent_refresh(request, response) -> bool:
         return False  # Not a cookie-based client
 
     try:
-        import jwt as pyjwt
-        import time
-
         current_token = request.COOKIES.get(ACCESS_COOKIE, "")
         if not current_token:
             return False
@@ -431,7 +438,11 @@ class UserViewSet(viewsets.ModelViewSet):
     action (me, update_me, list, retrieve, create, update, partial_update,
     destroy, admin_create) without any action needing individual cookie calls.
     """
-    queryset           = User.objects.all().order_by("-created_at")
+    # Defer heavy/unused fields for list/detail admin views.
+    # Fields like deletion_executed_at are only needed in specific admin actions.
+    queryset = User.objects.defer(
+        "deletion_executed_at", "last_login",
+    ).order_by("-created_at")
     serializer_class   = UserSerializer
     permission_classes = [IsAuthenticated, IsAdminUser]
     pagination_class   = StandardPagination
@@ -537,7 +548,6 @@ class UserViewSet(viewsets.ModelViewSet):
         Returns the authenticated user's personalisation preferences.
         The row is auto-created with sensible defaults if it doesn't exist yet.
         """
-        from .models import UserPreference
         pref, _ = UserPreference.objects.get_or_create(
             user=request.user,
             defaults=UserPreference.get_defaults(request.user.role),
@@ -559,7 +569,6 @@ class UserViewSet(viewsets.ModelViewSet):
           {"privacy_settings": {"show_phone": false}}
           {"dashboard_layout": {"widgets": [{"id": "funnel", "visible": true, "order": 1}]}}
         """
-        from .models import UserPreference
         pref, _ = UserPreference.objects.get_or_create(
             user=request.user,
             defaults=UserPreference.get_defaults(request.user.role),
@@ -567,16 +576,20 @@ class UserViewSet(viewsets.ModelViewSet):
         serializer = UserPreferenceSerializer(pref, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
 
-        # Merge JSON fields (deep-merge) so partial updates don't wipe existing keys
+        # Deep-merge JSON fields so a partial update doesn't wipe existing keys.
+        # e.g. PATCH {"privacy_settings": {"show_phone": true}} should only
+        # toggle show_phone, leaving profile_visible etc. unchanged.
         for json_field in ('privacy_settings', 'job_alert_preferences', 'dashboard_layout'):
             if json_field in request.data:
                 current = getattr(pref, json_field) or {}
                 current.update(serializer.validated_data[json_field])
                 serializer.validated_data[json_field] = current
 
-        serializer.save()
+        # save() updates the pref instance in-place — re-use it for the response
+        # to avoid a second DB read.
+        updated = serializer.save()
         logger.info("user_preferences_updated", extra={"user_id": str(request.user.id)})
-        return Response(UserPreferenceSerializer(pref).data)
+        return Response(UserPreferenceSerializer(updated).data)
 
     @action(
         detail=False,

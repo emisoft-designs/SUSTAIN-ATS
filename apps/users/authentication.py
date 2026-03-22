@@ -183,24 +183,44 @@ class SupabaseJWTAuthentication(BaseAuthentication):
 
     # -- User resolution -------------------------------------------------------
 
+    # Fields actually needed by the rest of the stack after authentication.
+    # Fetching the full row on every request wastes I/O; only() keeps it lean.
+    _USER_FIELDS = [
+        "id", "supabase_uid", "email", "first_name", "last_name",
+        "role", "is_active", "is_staff", "is_superuser", "is_verified",
+        "is_pending_deletion", "password",
+    ]
+
     def _get_or_create_user(self, payload: dict) -> User:
-        """Resolve JWT payload to a Django Account, creating on first login."""
+        """
+        Resolve JWT payload to a Django Account, creating on first login.
+
+        Per-request cache: stores (supabase_uid, user) on the request object
+        so multiple permission checks in a single request don't all hit the DB.
+        """
         supabase_uid = payload.get("sub")
         if not supabase_uid:
             raise AuthenticationFailed("Token missing subject claim.")
+
+        # Per-request cache — avoids repeated DB hits within the same request
+        # (e.g. multiple DRF permission checks all calling authenticate).
+        cached = getattr(self, "_request_user_cache", None)
+        if cached and cached[0] == supabase_uid:
+            return cached[1]
 
         email         = payload.get("email", "")
         user_metadata = payload.get("user_metadata", {})
 
         try:
-            user = User.objects.get(supabase_uid=supabase_uid)
+            user = User.objects.only(*self._USER_FIELDS).get(supabase_uid=supabase_uid)
 
-            # Sync email if it changed in Supabase
+            # Sync email if it changed in Supabase (rare — only on email updates)
             if email and user.email != email:
                 User.objects.filter(pk=user.pk).update(email=email)
                 user.email = email
                 logger.info("user_email_synced", extra={"supabase_uid": supabase_uid})
 
+            self._request_user_cache = (supabase_uid, user)
             return user
 
         except User.DoesNotExist:
@@ -208,20 +228,23 @@ class SupabaseJWTAuthentication(BaseAuthentication):
                 user, created = User.objects.get_or_create(
                     supabase_uid=supabase_uid,
                     defaults={
-                        "email": email,
+                        "email":      email,
                         "first_name": user_metadata.get("first_name", ""),
-                        "last_name": user_metadata.get("last_name", ""),
-                        "role": user_metadata.get("role", User.Role.CANDIDATE),
-                        "is_active": True,
+                        "last_name":  user_metadata.get("last_name", ""),
+                        "role":       user_metadata.get("role", User.Role.CANDIDATE),
+                        "is_active":  True,
                     },
                 )
-                user.set_unusable_password()
                 if created:
+                    # get_or_create bypasses UserManager.create_user, so we must
+                    # explicitly mark the password unusable — leaving it blank
+                    # would produce an empty string hash, not a proper sentinel.
+                    user.set_unusable_password()
                     user.save(update_fields=["password"])
-                    # Signal in users/signals.py handles profile creation
                     logger.info("user_auto_created_from_supabase", extra={
                         "supabase_uid": supabase_uid, "email": email,
                     })
+                self._request_user_cache = (supabase_uid, user)
                 return user
             except Exception as exc:
                 logger.error("user_create_from_token_failed", extra={

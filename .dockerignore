@@ -67,9 +67,11 @@ media/
 
 # ── Docker files themselves ───────────────────────────────────────────────────
 docker-compose*.yml
+docker-compose*.yaml
 Dockerfile*
 docker/
 .dockerignore
+docker.sh
 
 # ── Documentation ─────────────────────────────────────────────────────────────
 *.md

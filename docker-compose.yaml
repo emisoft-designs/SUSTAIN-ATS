@@ -4,21 +4,30 @@
 #   redis        — broker, result backend, cache, and channel layer
 #   web          — Django/Daphne ASGI server (HTTP + WebSocket) — internal only
 #   nginx        — reverse proxy / load balancer (mirrors K8s nginx ingress)
-#   celery       — Celery task worker
-#   celery-beat  — Celery periodic task scheduler
+#   celery       — Celery task worker (ML-capable: sentence-transformers / PyTorch)
+#   celery-beat  — Celery periodic task scheduler (no ML needed)
+#
+# Image sizes (approximate, after optimisation):
+#   web / celery-beat  →  Dockerfile        (~400–600 MB, no PyTorch)
+#   celery             →  Dockerfile.worker (~1.5 GB CPU | ~8–10 GB CUDA)
 #
 # Usage:
-#   docker compose up --build              # start all services (single web pod)
-#   docker compose up --scale web=3        # simulate K8s load balancing locally
-#   docker compose up web                  # start only the web server (+ redis)
-#   docker compose logs -f celery          # tail celery worker logs
-#   docker compose down -v                 # stop and remove volumes
+#   CPU (default):
+#     docker compose up --build
+#     ./docker.sh up --build          ← auto-detects GPU, same result on CPU hosts
 #
-# nginx mirrors the K8s ingress (k8s-guide.yaml → ingress.yaml):
-#   - Round-robin load balancing across scaled web replicas
-#   - WebSocket Upgrade headers (ws/chat/, ws/interviews/, ws/notifications/)
-#   - Static/media files served directly without hitting Python
-#   - Buffers slow clients so Daphne handles only complete requests
+#   GPU (NVIDIA):
+#     ./docker.sh up --build          ← auto-detects and merges docker-compose.gpu.yaml
+#     docker compose -f docker-compose.yaml -f docker-compose.gpu.yaml up --build
+#
+#   Scale web replicas:
+#     docker compose up --scale web=3
+#
+#   Tail logs:
+#     docker compose logs -f celery
+#
+#   Stop and remove volumes:
+#     docker compose down -v
 
 services:
 
@@ -55,19 +64,17 @@ services:
         condition: service_healthy
 
   # ── Django / Daphne — ASGI web server ──────────────────────────────────────
+  # Lean image (Dockerfile) — no ML/PyTorch, ~400–600 MB.
   # Not exposed externally — nginx is the only ingress point.
   web:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile        # lean image — no ML/PyTorch
     command: web
     restart: unless-stopped
-    # No `ports` — traffic comes through nginx only.
-    # In dev (docker-compose.override.yaml), port 8000 is re-exposed for direct access.
     env_file:
       - .env
     environment:
-      # Override Redis URLs to use the redis service hostname
       REDIS_URL: redis://redis:6379
     volumes:
       - logs_data:/app/logs
@@ -84,10 +91,14 @@ services:
       retries: 3
 
   # ── Celery Worker ──────────────────────────────────────────────────────────
+  # ML image (Dockerfile.worker) — includes sentence-transformers + PyTorch.
+  # Defaults to CPU variant. Override with docker-compose.gpu.yaml for CUDA.
   celery:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.worker  # ML image — PyTorch CPU by default
+      args:
+        TORCH_VARIANT: cpu
     command: worker
     restart: unless-stopped
     env_file:
@@ -103,10 +114,11 @@ services:
         condition: service_started
 
   # ── Celery Beat (periodic tasks) ───────────────────────────────────────────
+  # Lean image (Dockerfile) — beat only reads task schedules, no ML needed.
   celery-beat:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile        # lean image — no ML/PyTorch
     command: beat
     restart: unless-stopped
     env_file:

@@ -9,7 +9,7 @@
 #   - Switches web to Daphne (ASGI) + watchmedo auto-reload instead of runserver
 #     → Full WebSocket support (ws/cv-processing/, ws/notifications/, etc.)
 #     → Auto-restarts on any .py file change, same DX as runserver
-#   - Celery/beat pick up code changes on restart
+#   - Celery picks up code changes on restart (shares Dockerfile.worker ML image)
 #   - Re-exposes port 8000 for direct access (bypass nginx during debugging)
 #
 # Access in dev:
@@ -35,6 +35,11 @@ services:
       start_period: 90s
 
   celery:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker   # must match prod to include the ML stack
+      args:
+        TORCH_VARIANT: cpu            # always CPU in dev
     volumes:
       - .:/app
       - /app/.venv
@@ -42,3 +47,4 @@ services:
 
   # celery-beat: no bind mount — beat only reads task schedules,
   # doesn't benefit from live code reload, and avoids WSL2 mount race.
+  # It uses the lean Dockerfile (no ML needed for scheduling).

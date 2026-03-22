@@ -1,0 +1,122 @@
+# =============================
+# Dockerfile.worker — Celery Worker (ML image with CPU/GPU variant)
+#
+# Used by:  celery
+# Size:     ~1.5 GB (cpu)  |  ~8–10 GB (cu124, includes CUDA runtime)
+#
+# Build args:
+#   TORCH_VARIANT   cpu (default) | cu124 | cu121
+#                   Controls which PyTorch wheel index is used.
+#                   cpu   → CPU-only wheel  (~200 MB compressed, no GPU)
+#                   cu124 → CUDA 12.4 wheel (~2.5 GB compressed, requires NVIDIA GPU)
+#                   cu121 → CUDA 12.1 wheel (older driver compatibility)
+#
+# Usage:
+#   CPU:  docker build -f Dockerfile.worker .
+#   GPU:  docker build -f Dockerfile.worker --build-arg TORCH_VARIANT=cu124 .
+#
+# Use docker.sh or docker-compose.gpu.yaml — they handle the arg automatically.
+# =============================
+
+ARG TORCH_VARIANT=cpu
+
+# =============================
+# Stage 1 — Builder
+# =============================
+FROM python:3.13-slim AS builder
+
+ARG TORCH_VARIANT
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=ghcr.io/astral-sh/uv:0.10.9 /uv /uvx /bin/
+
+# ── Step 1: Base dependencies (no ML group) ───────────────────────────────────
+# Cached until uv.lock changes — unaffected by TORCH_VARIANT or source changes.
+COPY pyproject.toml uv.lock ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-install-project --no-dev
+
+# ── Step 2: Install PyTorch variant ───────────────────────────────────────────
+# Must happen BEFORE sentence-transformers so pip cannot pull the default
+# CUDA wheel as a transitive dependency.
+# Cached until TORCH_VARIANT build arg changes.
+RUN --mount=type=cache,target=/root/.cache/pip \
+    if [ "$TORCH_VARIANT" = "cpu" ]; then \
+        echo "Installing CPU-only PyTorch…" && \
+        .venv/bin/pip install --no-cache-dir \
+            torch --index-url https://download.pytorch.org/whl/cpu; \
+    else \
+        echo "Installing CUDA PyTorch (${TORCH_VARIANT})…" && \
+        .venv/bin/pip install --no-cache-dir \
+            torch --index-url "https://download.pytorch.org/whl/${TORCH_VARIANT}"; \
+    fi
+
+# ── Step 3: ML stack ──────────────────────────────────────────────────────────
+# torch is already satisfied in the venv → pip will not reinstall it.
+# Cached until torch step changes.
+RUN --mount=type=cache,target=/root/.cache/pip \
+    .venv/bin/pip install --no-cache-dir \
+        sentence-transformers \
+        transformers \
+        tokenizers \
+        safetensors \
+        huggingface-hub
+
+# ── Step 4: Copy project source and finalise venv ─────────────────────────────
+COPY . /app/
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-dev
+
+# ── Step 5: Pre-download HuggingFace model ────────────────────────────────────
+# Baked into this builder layer so the runtime container starts immediately.
+# To skip baking (faster image rebuilds, ~30s cold-start download instead),
+# remove this step and mount a shared hf_cache named volume in docker-compose.
+ENV HF_HOME=/app/.cache/huggingface
+RUN .venv/bin/python -c "\
+from sentence_transformers import SentenceTransformer; \
+SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2')"
+
+# =============================
+# Stage 2 — Runtime
+# =============================
+FROM python:3.13-slim AS runtime
+
+ARG TORCH_VARIANT
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libpq5 \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN groupadd --gid 1001 django && \
+    useradd  --uid 1001 --gid django --shell /bin/bash --create-home django
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/app/.venv/bin:$PATH" \
+    HF_HOME=/app/.cache/huggingface \
+    TRANSFORMERS_CACHE=/app/.cache/huggingface \
+    TORCH_VARIANT=${TORCH_VARIANT}
+
+# Copy everything from builder (venv + HF model cache included)
+COPY --from=builder --chown=django:django /app /app
+
+RUN mkdir -p /app/logs /app/.cache/huggingface && \
+    chown -R django:django /app
+
+USER django
+
+# Celery worker healthcheck — verifies the process is alive
+HEALTHCHECK --interval=60s --timeout=15s --start-period=120s --retries=3 \
+    CMD python -c "import celery; print('ok')" || exit 1
+
+ENTRYPOINT ["python", "manage.py", "start"]
+CMD ["worker"]

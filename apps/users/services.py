@@ -81,20 +81,6 @@ class AuthService:
         email_confirm=True   → admin-created users        (signal uses admin.create_user)
         """
 
-        # ── PREVIOUS: Supabase was called here directly ────────────────────
-        # supabase = get_supabase_client()
-        # admin_client = get_supabase_admin_client()
-        #
-        # if email_confirm:
-        #     response = admin_client.auth.admin.create_user({...})
-        #     supabase_uid = str(response.user.id)
-        #     session      = None
-        # else:
-        #     response = supabase.auth.sign_up({...})
-        #     supabase_uid = str(response.user.id)
-        #     session      = response.session
-        # ──────────────────────────────────────────────────────────────────
-
         try:
             try:
                 user = User.objects.get(email=email)
@@ -106,13 +92,11 @@ class AuthService:
                     role       =role,
                     is_verified=email_confirm,
                 )
-                # ── Ephemeral attributes consumed by post_save signals ─────
-                # _pending_plain_password → users signal → Supabase Auth
+                # Ephemeral attributes consumed by post_save signals:
+                #   _pending_plain_password → users/signals.py → Supabase Auth
+                #   _pending_org_data       → role signals     → Company / Profile
                 user._pending_plain_password = password
 
-                # _pending_org_data → role-specific signals → Company / Profile
-                # recruiter: always set when org_name present
-                # interviewer: only set when is_consulting_firm=True
                 if role == User.Role.RECRUITER and org_name and org_location:
                     user._pending_org_data = {
                         'org_name':     org_name.strip(),
@@ -123,11 +107,10 @@ class AuthService:
                       and org_name
                       and org_location):
                     user._pending_org_data = {
-                        'org_name':          org_name.strip(),
-                        'org_location':      org_location.strip(),
-                        'is_consulting_firm': True,         # consumed by interviews signal
+                        'org_name':           org_name.strip(),
+                        'org_location':       org_location.strip(),
+                        'is_consulting_firm': True,
                     }
-                # ─────────────────────────────────────────────────────────
 
                 user.set_unusable_password()
                 user.save()   # ← all signals fire here
@@ -138,21 +121,15 @@ class AuthService:
                 user.save(update_fields=["first_name", "last_name", "updated_at"])
 
             logger.info("user_registered", extra={
-                "supabase_uid":      str(user.supabase_uid) if user.supabase_uid else None,
-                "email":             email,
-                "role":              role,
-                "path":              "admin" if email_confirm else "public",
-                "has_org_data":      bool(org_name),
+                "supabase_uid":       str(user.supabase_uid) if user.supabase_uid else None,
+                "email":              email,
+                "role":               role,
+                "path":               "admin" if email_confirm else "public",
+                "has_org_data":       bool(org_name),
                 "is_consulting_firm": is_consulting_firm,
             })
 
-            # ── PREVIOUS: tokens returned immediately on registration ──────
-            # We no longer return tokens — users are redirected to sign-in.
-            # result["access_token"]  = session.access_token
-            # result["refresh_token"] = session.refresh_token
-            # ──────────────────────────────────────────────────────────────
-
-            result = {
+            return {
                 "user": {
                     "id":          str(user.id),
                     "email":       user.email,
@@ -167,17 +144,9 @@ class AuthService:
                     else "Registration successful. Please check your email to confirm your account."
                 ),
             }
-            return result
 
         except ValueError:
             raise
-
-        # ── PREVIOUS: Supabase rollback was needed here ────────────────────
-        # Because Supabase was called before Django, a failed Django write
-        # left an orphaned Supabase account.  The signal approach eliminates
-        # this — Supabase is provisioned after the Django commit.
-        # ──────────────────────────────────────────────────────────────────
-
         except Exception as exc:
             logger.error("registration_failed", extra={"email": email, "error": str(exc)})
             raise ValueError(AuthService._clean_supabase_error(str(exc)))
@@ -374,14 +343,13 @@ class AuthService:
                          extra={"supabase_uid": supabase_uid, "error": str(exc)})
             raise ValueError("Failed to update password. Please try again.")
 
-        # ── Sync Django password hash ──────────────────────────────────────────
-        user = User.objects.filter(supabase_uid=supabase_uid).first()
+        # Resolve the Django user — needed to get the email for the auto-login below.
+        # We do NOT sync the password to Django: authentication is Supabase-only,
+        # so storing a usable Django password hash creates an unnecessary attack surface.
+        user = User.objects.filter(supabase_uid=supabase_uid).only("id", "email").first()
         if user:
-            user.set_password(new_password)
-            user.save(update_fields=["password"])
             if not email:
                 email = user.email
-            logger.info("django_password_synced", extra={"user_id": str(user.id)})
         else:
             logger.warning("password_reset_no_django_user",
                            extra={"supabase_uid": supabase_uid})
@@ -551,9 +519,8 @@ class AccountDeletionService:
         original_supabase_uid = str(user.supabase_uid) if user.supabase_uid else None
         uid_suffix = str(user.id).replace('-', '')[:8]
 
-        _safe     = lambda s, maxlen: s[:maxlen]
-        new_first = _safe(user.first_name, 133) + f'-DELETED-{uid_suffix}'
-        new_last  = _safe(user.last_name,  133) + f'-DELETED-{uid_suffix}'
+        new_first = user.first_name[:133] + f'-DELETED-{uid_suffix}'
+        new_last  = user.last_name[:133]  + f'-DELETED-{uid_suffix}'
         new_email = f'deleted.{str(user.id)}@noreply.internal'
 
         user.first_name           = new_first

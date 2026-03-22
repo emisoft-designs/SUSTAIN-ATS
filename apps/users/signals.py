@@ -143,20 +143,21 @@ def _create_supabase_auth(user) -> None:
         User.objects.filter(pk=user.pk).update(supabase_uid=supabase_uid)
         user.supabase_uid = supabase_uid   # keep in-memory instance in sync
 
-        logger.info(
-            f"[Signal] Supabase user provisioned for Django user {user.id} "
-            f"(email={user.email}, is_verified={user.is_verified}, "
-            f"supabase_uid={supabase_uid})"
-        )
+        logger.info("supabase_user_provisioned", extra={
+            "user_id":     str(user.id),
+            "email":       user.email,
+            "is_verified": user.is_verified,
+            "supabase_uid": supabase_uid,
+        })
 
     except Exception as exc:
         # Non-fatal — log and continue.  A missing Supabase record is
         # recoverable; blocking the Django save is not acceptable.
-        logger.error(
-            f"[Signal] Supabase provisioning FAILED for Django user {user.id} "
-            f"(email={user.email}): {exc}",
-            exc_info=True,
-        )
+        logger.error("supabase_provisioning_failed", extra={
+            "user_id": str(user.id),
+            "email":   user.email,
+            "error":   str(exc),
+        }, exc_info=True)
 
 
 # =============================================================================
@@ -174,25 +175,25 @@ def _create_profile_for_role(user, role: str) -> None:
             from apps.candidates.models import CandidateProfile
             _, created = CandidateProfile.objects.get_or_create(user=user)
             if created:
-                logger.info(f"[Signal] CandidateProfile created for user {user.id}")
+                logger.info("candidate_profile_created", extra={"user_id": str(user.id)})
 
         elif role == 'recruiter':
             from apps.recruiters.models import RecruiterProfile
             _, created = RecruiterProfile.objects.get_or_create(user=user)
             if created:
-                logger.info(f"[Signal] RecruiterProfile created for user {user.id}")
+                logger.info("recruiter_profile_created", extra={"user_id": str(user.id)})
 
         elif role == 'interviewer':
             from apps.interviews.models import InterviewerProfile
             _, created = InterviewerProfile.objects.get_or_create(user=user)
             if created:
-                logger.info(f"[Signal] InterviewerProfile created for user {user.id}")
+                logger.info("interviewer_profile_created", extra={"user_id": str(user.id)})
 
         elif role == 'board':
             from apps.analytics.models import BoardMemberProfile
             _, created = BoardMemberProfile.objects.get_or_create(user=user)
             if created:
-                logger.info(f"[Signal] BoardMemberProfile created for user {user.id}")
+                logger.info("board_member_profile_created", extra={"user_id": str(user.id)})
 
         elif role in ('admin', 'super_admin'):
             from apps.admins.models import AdminProfile
@@ -205,15 +206,14 @@ def _create_profile_for_role(user, role: str) -> None:
                 }
             )
             if created:
-                logger.info(f"[Signal] AdminProfile created for user {user.id} ({level})")
+                logger.info("admin_profile_created", extra={"user_id": str(user.id), "level": level})
 
     except Exception as exc:
         # Never block user creation — a missing profile is recoverable,
         # a failed registration is not.
-        logger.error(
-            f"[Signal] Profile creation failed for user {user.id} "
-            f"role={role}: {exc}"
-        )
+        logger.error("profile_creation_failed", extra={
+            "user_id": str(user.id), "role": role, "error": str(exc),
+        })
 
 
 # =============================================================================
@@ -241,8 +241,25 @@ def create_profile_on_user_save(sender, instance, created, **kwargs):
     if created:
         # ── a) Supabase provisioning ───────────────────────────────────────
         # Guard: skip if supabase_uid is already set (register / login paths).
+        # The provisioning call is dispatched as a Celery task to avoid
+        # blocking the web request thread on a Supabase HTTP round-trip.
         if not instance.supabase_uid:
-            _create_supabase_auth(instance)
+            try:
+                from .tasks import provision_supabase_user
+                provision_supabase_user.delay(
+                    user_id    =str(instance.id),
+                    password   =getattr(instance, '_pending_plain_password', None),
+                    is_verified=instance.is_verified,
+                )
+                # Clear the transient password now that it has been handed off
+                if hasattr(instance, '_pending_plain_password'):
+                    del instance._pending_plain_password
+            except Exception as exc:
+                # Fallback: run synchronously if Celery is unavailable (e.g. tests)
+                logger.warning("supabase_provision_task_dispatch_failed", extra={
+                    "user_id": str(instance.id), "error": str(exc),
+                })
+                _create_supabase_auth(instance)
 
         # ── b) Role profile ────────────────────────────────────────────────
         _create_profile_for_role(instance, instance.role)
@@ -280,8 +297,9 @@ def create_profile_on_user_save(sender, instance, created, **kwargs):
     # ── Role change on existing user ───────────────────────────────────────
     # _old_role is stamped by the analytics app's pre_save signal.
     if hasattr(instance, '_old_role') and instance._old_role != instance.role:
-        logger.info(
-            f"[Signal] Role change detected for user {instance.id}: "
-            f"{instance._old_role} → {instance.role} — ensuring profile exists."
-        )
+        logger.info("user_role_changed", extra={
+            "user_id":  str(instance.id),
+            "old_role": instance._old_role,
+            "new_role": instance.role,
+        })
         _create_profile_for_role(instance, instance.role)
