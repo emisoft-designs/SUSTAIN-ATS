@@ -88,7 +88,7 @@ jobs:
             --set-env-vars "CELERY_BROKER_URL=${{ secrets.CELERY_BROKER_URL }}" \
             --set-env-vars "CELERY_RESULT_BACKEND=${{ secrets.CELERY_RESULT_BACKEND }}" \
             --command "python" \
-            --args "manage.py,migrate,--noinput" \
+            --args "manage.py,migrate,--noinput,--fake-initial" \
             --max-retries 1 \
             --task-timeout 300
           gcloud run jobs execute migrate-job-${{ github.run_number }} \
