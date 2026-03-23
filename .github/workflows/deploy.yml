@@ -8,7 +8,7 @@ env:
   PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
   REGION: ${{ secrets.GCP_REGION }}           # e.g. europe-west1
   SERVICE: sustain-ats-server
-  IMAGE: gcr.io/${{ secrets.GCP_PROJECT_ID }}/sustain-ats-server
+  IMAGE: ${{ secrets.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/sustain-ats-server/sustain-ats-server
 
 jobs:
   deploy:
@@ -32,7 +32,7 @@ jobs:
 
       # ── 4. Configure Docker to use gcloud credential helper ───────────────────
       - name: Configure Docker
-        run: gcloud auth configure-docker --quiet
+        run: gcloud auth configure-docker ${{ secrets.GCP_REGION }}-docker.pkg.dev --quiet
 
       # ── 5. Build & push image ─────────────────────────────────────────────────
       - name: Build and push Docker image

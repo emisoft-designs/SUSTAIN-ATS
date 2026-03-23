@@ -142,40 +142,50 @@ Run this once. It takes ~1 minute.
 ```bash
 gcloud services enable \
   run.googleapis.com \
-  containerregistry.googleapis.com \
+  artifactregistry.googleapis.com \
   cloudbuild.googleapis.com \
   iam.googleapis.com \
   iamcredentials.googleapis.com \
-  --project sustain-ats-server
+  --project=sustain-ats-server
 ```
 
 Verify all are enabled:
 
 ```bash
-gcloud services list --enabled --project sustain-ats-server \
-  --filter="name:(run.googleapis.com OR containerregistry.googleapis.com OR cloudbuild.googleapis.com)"
+gcloud services list --enabled --project sustain-ats-server --filter="name:(run.googleapis.com OR containerregistry.googleapis.com OR cloudbuild.googleapis.com)"
 ```
 
 ---
 
-## 5. Container Registry
+## 5. Artifact Registry
 
-Google Container Registry (`gcr.io`) stores your Docker images. Configure Docker
-to authenticate with it:
+New GCP projects use **Artifact Registry** (not the legacy Container Registry)
+to store Docker images. You must create the repository once before pushing.
+
+### 5a. Create the Docker repository
 
 ```bash
-gcloud auth configure-docker
+gcloud artifacts repositories create sustain-ats-server --repository-format=docker --location=europe-west1 --description="SUSTAIN-ATS Server Docker images" --project=sustain-ats-server
+```
+
+### 5b. Configure Docker to authenticate with Artifact Registry
+
+```bash
+gcloud auth configure-docker europe-west1-docker.pkg.dev
 ```
 
 Your images will be pushed to:
 
 ```
-gcr.io/sustain-ats-server/sustain-ats-server:<git-sha>
-gcr.io/sustain-ats-server/sustain-ats-server:latest
+europe-west1-docker.pkg.dev/sustain-ats-server/sustain-ats-server/sustain-ats-server:<git-sha>
+europe-west1-docker.pkg.dev/sustain-ats-server/sustain-ats-server/sustain-ats-server:latest
 ```
 
-You do not need to create the registry manually — it is created automatically
-when the first image is pushed.
+### 5c. Grant the service account push access
+
+```bash
+gcloud projects add-iam-policy-binding sustain-ats-server --member "serviceAccount:github-actions-deploy@sustain-ats-server.iam.gserviceaccount.com" --role "roles/artifactregistry.writer"
+```
 
 ---
 
@@ -188,43 +198,35 @@ running API (that is controlled by `--allow-unauthenticated` on the service).
 ### 6a. Create the service account
 
 ```bash
-gcloud iam service-accounts create github-actions-deploy \
-  --display-name "GitHub Actions Deploy" \
-  --project sustain-ats-server
+gcloud iam service-accounts create github-actions-deploy --display-name "GitHub Actions Deploy" --project sustain-ats-server
 ```
 
 ### 6b. Grant required roles
 
 ```bash
 SA=github-actions-deploy@sustain-ats-server.iam.gserviceaccount.com
+$SA = "github-actions-deploy@sustain-ats-server.iam.gserviceaccount.com" # powershell
 
 # Deploy and manage Cloud Run services and jobs
-gcloud projects add-iam-policy-binding sustain-ats-server \
-  --member "serviceAccount:$SA" \
-  --role "roles/run.admin"
+gcloud projects add-iam-policy-binding sustain-ats-server --member "serviceAccount:$SA" --role "roles/run.admin"
 
-# Push Docker images to Container Registry (gcr.io)
-gcloud projects add-iam-policy-binding sustain-ats-server \
-  --member "serviceAccount:$SA" \
-  --role "roles/storage.admin"
+# Push Docker images to Artifact Registry
+gcloud projects add-iam-policy-binding sustain-ats-server --member "serviceAccount:$SA" --role "roles/artifactregistry.writer"
 
 # Required to act as a service account when deploying
-gcloud projects add-iam-policy-binding sustain-ats-server \
-  --member "serviceAccount:$SA" \
-  --role "roles/iam.serviceAccountUser"
+gcloud projects add-iam-policy-binding sustain-ats-server --member "serviceAccount:$SA" --role "roles/iam.serviceAccountUser"
 ```
 
 **Why each role:**
 - `roles/run.admin` — create/update/delete Cloud Run services and jobs
-- `roles/storage.admin` — push and pull images from `gcr.io` (backed by GCS)
+- `roles/artifactregistry.writer` — push and pull Docker images from Artifact Registry
 - `roles/iam.serviceAccountUser` — Cloud Run deploy internally assumes a runtime
   service account; this role allows GitHub Actions to specify it
 
 ### 6c. Download the key JSON
 
 ```bash
-gcloud iam service-accounts keys create gcp-key.json \
-  --iam-account github-actions-deploy@sustain-ats-server.iam.gserviceaccount.com
+gcloud iam service-accounts keys create gcp-key.json --iam-account github-actions-deploy@sustain-ats-server.iam.gserviceaccount.com
 ```
 
 Open `gcp-key.json` in any text editor and **copy the entire contents**.
