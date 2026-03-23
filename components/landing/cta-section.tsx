@@ -79,7 +79,7 @@ export default function CTASection() {
             <Button
               size="lg"
               variant="outline"
-              className="w-full sm:w-auto border-2 border-white text-white hover:bg-white/10 gap-2"
+              className="w-full sm:w-auto border-2 border-white bg-transparent text-white hover:bg-white/10 gap-2"
             >
               <Download className="w-4 h-4" />
               Download Info Pack

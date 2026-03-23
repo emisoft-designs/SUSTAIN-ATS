@@ -42,7 +42,7 @@ export default function BoardJobsOverviewPage() {
   const pieData = Object.entries(statusCounts).map(([name, value]) => ({ name, value }))
 
   return (
-    <div className="space-y-6 p-6">
+    <div className="space-y-6 p-4 md:p-6 max-w-7xl mx-auto w-full">
       <div>
         <h1 className="text-2xl font-bold">Jobs Overview</h1>
         <p className="text-sm text-muted-foreground mt-1">All active job posts, funnel health, and hiring status</p>

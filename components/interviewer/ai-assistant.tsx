@@ -296,7 +296,7 @@ export default function AIAssistant() {
   }
 
   return (
-    <div className="flex h-full min-h-[calc(100vh-120px)] gap-6 p-6">
+    <div className="flex flex-col md:flex-row h-full min-h-[calc(100svh-120px)] gap-4 md:gap-6 p-4 md:p-6">
       {/* ------------------------------------------------------------------ */}
       {/* Left Column: Chat Interface                                          */}
       {/* ------------------------------------------------------------------ */}
@@ -399,7 +399,7 @@ export default function AIAssistant() {
         initial={{ opacity: 0, x: 20 }}
         animate={{ opacity: 1, x: 0 }}
         transition={{ duration: 0.4, delay: 0.1 }}
-        className="flex w-[380px] shrink-0 flex-col"
+        className="flex w-full md:w-[380px] shrink-0 flex-col"
       >
         <Card className="flex flex-1 flex-col overflow-hidden">
           {/* Bank Header */}

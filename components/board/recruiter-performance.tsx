@@ -41,15 +41,15 @@ export default function BoardRecruiterPerformancePage() {
     }))
 
   return (
-    <div className="space-y-6 p-6">
-      <div className="flex items-center justify-between">
+    <div className="space-y-6 p-4 md:p-6 max-w-7xl mx-auto w-full">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">Recruiter Performance</h1>
           <p className="text-sm text-muted-foreground mt-1">
             Individual recruiter metrics: hires, time-to-hire, and acceptance rates
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-2 flex-wrap">
           <Select value={String(year)} onValueChange={(v) => setYear(Number(v))}>
             <SelectTrigger className="w-28">
               <SelectValue />

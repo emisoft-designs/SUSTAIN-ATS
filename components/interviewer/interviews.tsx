@@ -743,7 +743,7 @@ export default function InterviewerInterviews() {
   }, [processes])
 
   return (
-    <div className="space-y-6 p-6">
+    <div className="space-y-6 p-4 md:p-6 max-w-7xl mx-auto w-full">
       {/* Header */}
       <motion.div
         initial={{ opacity: 0, y: -16 }}

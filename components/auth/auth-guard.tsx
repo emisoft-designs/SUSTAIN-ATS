@@ -5,14 +5,14 @@
 /**
  * AuthGuard — client-side session gate for protected layouts.
  *
- * Renders null (blank) on the first paint if no token is present, then
- * immediately triggers a redirect to /sign-in.  This gives a fast,
- * flicker-free experience and works alongside the edge-level middleware.ts
- * which does the same check via the httpOnly cookie set by the backend.
+ * Renders a spinner on the first paint while the session state is loading,
+ * then redirects to /sign-in if no authenticated user is found.
  *
  * Two-layer protection:
- *   1. middleware.ts — edge: checks httpOnly `access_token` cookie (fast)
- *   2. AuthGuard     — client: checks localStorage token (fallback / SSR-safe)
+ *   1. proxy.ts   — edge: checks the non-httpOnly `user_role` cookie (fast,
+ *                   zero JS cost).  JWT never exposed to JS.
+ *   2. AuthGuard  — client: waits for the React Query /me result (SSR-safe,
+ *                   handles expired tokens via the 401 refresh interceptor).
  *
  * Role enforcement:
  *   If an authenticated user navigates to another role's section (e.g. a
@@ -36,7 +36,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
     // Once the component mounts in the browser, it flips to true and the
     // real auth logic runs — eliminating the SSR/hydration mismatch caused
     // by `authService.isAuthenticated()` returning false on the server
-    // (window guard) while returning true on the client (localStorage).
+    // (window guard) while returning true on the client (cookie check).
     const [mounted, setMounted] = useState(false)
 
     useEffect(() => {

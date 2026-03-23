@@ -16,7 +16,9 @@ import { authService } from '@/services/auth.service'
 import { SectionSpinner } from '@/components/ui/spinner'
 import apiClient from '@/lib/api-client'
 import { QUERY_KEYS } from '@/constants'
-import type { AuthUser, UserRole } from '@/types'
+import type { AuthUser } from '@/types'
+
+// JWT tokens are set as httpOnly cookies by the backend — nothing to store here.
 
 const schema = z.object({
   password: z
@@ -32,14 +34,6 @@ const schema = z.object({
 
 type Values = z.infer<typeof schema>
 
-const ROLE_REDIRECT: Record<UserRole, string> = {
-  super_admin:  '/admin/',
-  admin:        '/admin/',
-  board:        '/board/',
-  recruiter:    '/recruiter/',
-  interviewer:  '/interviewer/',
-  candidate:    '/candidate/',
-}
 
 export function ResetPasswordForm() {
   const router       = useRouter()
@@ -89,19 +83,20 @@ export function ResetPasswordForm() {
         ...token,
       })
 
-      apiClient.setAccessToken(res.access_token)
-      if (res.refresh_token) apiClient.setRefreshToken(res.refresh_token)
+      // Backend already set new httpOnly JWT cookies via Set-Cookie.
+      // Just write the routing cookies and seed the query cache.
       if (res.user) {
-        authService.storeUser(res.user)
         apiClient.setUserRole(res.user.role)
+        apiClient.setUserId(res.user.id)
         queryClient.setQueryData<AuthUser>(QUERY_KEYS.me, res.user)
       }
 
       setDone(true)
       toast.success('Password updated successfully!')
 
-      const destination = ROLE_REDIRECT[res.user?.role as UserRole] ?? '/sign-in'
-      setTimeout(() => router.replace(destination), 1800)
+      // Route through /dashboard so the server-side handler builds the
+      // correct ID-scoped URL (e.g. /candidate/{id}/) from the routing cookies.
+      setTimeout(() => router.replace('/dashboard'), 1800)
     } catch (err: any) {
       const msg =
         err?.data?.detail ??

@@ -617,7 +617,7 @@ function HiringMetricsTab() {
 
 export default function AdminAnalyticsPage() {
   return (
-    <div className="flex flex-col gap-8 p-6 md:p-8">
+    <div className="flex flex-col gap-6 p-4 md:p-6 max-w-7xl mx-auto w-full">
       {/* Header */}
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-foreground">Platform Analytics</h1>

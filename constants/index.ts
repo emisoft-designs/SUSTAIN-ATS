@@ -33,15 +33,6 @@ export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1"
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Token / storage keys
-// ─────────────────────────────────────────────────────────────────────────────
-
-export const AUTH_TOKEN_KEY    = "sustain_access_token"
-export const REFRESH_TOKEN_KEY = "sustain_refresh_token"
-export const USER_KEY          = "sustain_user"
-export const USER_ID_KEY       = "sustain_user_id"
-
-// ─────────────────────────────────────────────────────────────────────────────
 // TanStack Query — key factory
 //
 // Rules:
@@ -92,6 +83,7 @@ export const QUERY_KEYS = {
     certification:  (id: string)           => ["candidates", "certifications", id] as const,
     videos:         ()                     => ["candidates", "videos"]             as const,
     video:          (id: string)           => ["candidates", "videos",    id]      as const,
+    cvData:         ()                     => ["candidates", "cvData"]             as const,
   },
 
   // ── Recruiters ─────────────────────────────────────────────────────────────

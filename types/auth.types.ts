@@ -28,8 +28,8 @@ export interface AuthUser {
   is_pending_deletion?: boolean
   deletion_scheduled_at?: string | null
   created_at: string
-  updated_at?: string;
-  profile: {}
+  updated_at: string
+  profile?: Record<string, unknown> | null
 }
 
 export interface LoginCredentials {
@@ -68,6 +68,12 @@ export interface AdminCreateUserRequest {
   last_name: string
   role: AuthUser["role"]
   department?: string
+  /** Required when role='recruiter' */
+  org_name?: string
+  /** Required when role='recruiter' */
+  org_location?: string
+  /** Interviewer only: true if the account represents an external consulting firm */
+  is_consulting_firm?: boolean
 }
 
 export interface AuthTokens {
@@ -112,7 +118,7 @@ export interface UserPreference {
   theme: "light" | "dark" | "system"
   language: string          // e.g. "en", "de", "fr"
   timezone: string          // IANA timezone, e.g. "Europe/Berlin"
-  email_frequency: "immediately" | "daily" | "weekly" | "never"
+  email_frequency: "immediately" | "daily_digest" | "weekly_digest" | "never"
   privacy_settings: {
     profile_visible?: boolean
     show_email?: boolean
@@ -122,9 +128,10 @@ export interface UserPreference {
   job_alert_preferences: {
     alerts_enabled?: boolean
     keywords?: string[]
+    location?: string          // single string — matches backend model field
+    job_type?: string          // single string — matches backend model field
+    experience_level?: string
     min_salary?: number
-    locations?: string[]
-    job_types?: string[]
     [key: string]: unknown
   }
   dashboard_layout: {

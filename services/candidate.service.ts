@@ -1,11 +1,3 @@
-// ─────────────────────────────────────────────────────────────────────────────
-// PATCH: client/services/candidate.service.ts
-// Change the updateSkill method signature from:
-//   async updateSkill(id: string, data: Partial<CandidateSkillCreatePayload>)
-// to:
-//   async updateSkill(id: string, data: CandidateSkillUpdatePayload)
-// ─────────────────────────────────────────────────────────────────────────────
-
 import apiClient from "@/lib/api-client"
 import { PaginatedResponse } from "@/types/common.types"
 import {

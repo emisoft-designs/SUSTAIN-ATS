@@ -425,7 +425,7 @@ export default function AdminApplicationsPage() {
   }
 
   return (
-    <div className="flex flex-col gap-6 p-6">
+    <div className="flex flex-col gap-6 p-4 md:p-6 max-w-7xl mx-auto w-full">
       {/* Header */}
       <motion.div
         initial={{ opacity: 0, y: -12 }}
@@ -541,7 +541,7 @@ export default function AdminApplicationsPage() {
 
       {/* Table */}
       <motion.div
-        className="rounded-lg border border-border overflow-hidden"
+        className="rounded-lg border border-border overflow-x-auto"
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3, delay: 0.15 }}

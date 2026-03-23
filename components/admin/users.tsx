@@ -1264,7 +1264,7 @@ function UsersTable({ data, isLoading, onViewUser, page, onPageChange }: UsersTa
 
   if (isLoading) {
     return (
-      <div className="overflow-hidden rounded-lg border">
+      <div className="overflow-x-auto rounded-lg border">
         <Table>
           <TableHeader className="bg-muted">
             <TableRow>
@@ -1315,7 +1315,7 @@ function UsersTable({ data, isLoading, onViewUser, page, onPageChange }: UsersTa
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="overflow-hidden rounded-lg border">
+      <div className="overflow-x-auto rounded-lg border">
         <Table>
           <TableHeader className="sticky top-0 z-10 bg-muted">
             <TableRow>

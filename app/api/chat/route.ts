@@ -9,13 +9,13 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
 
+    // Forward the Cookie header so the Django backend can authenticate
+    // via the httpOnly access_token cookie set at login.
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
     }
-
-    // Forward the auth token if the client sent one
-    const auth = req.headers.get('authorization')
-    if (auth) headers['Authorization'] = auth
+    const cookie = req.headers.get('cookie')
+    if (cookie) headers['Cookie'] = cookie
 
     const upstream = await fetch(DJANGO_ASSISTANT, {
       method: 'POST',

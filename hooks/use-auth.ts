@@ -32,7 +32,7 @@ export function useAuth(): AuthContextValue {
  */
 export function useMe(includeProfile = false) {
     return useQuery({
-        queryKey:  QUERY_KEYS.me,
+        queryKey:  includeProfile ? [...QUERY_KEYS.me, "profile"] : QUERY_KEYS.me,
         queryFn:   () => authService.getMe(includeProfile),
         enabled:   authService.isAuthenticated(),
         staleTime: STALE_TIMES.MEDIUM,

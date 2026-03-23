@@ -73,7 +73,7 @@ export default function BoardDashboardPage() {
   const isLoading = statsLoading || hiringLoading
 
   return (
-    <div className="space-y-6 p-6">
+    <div className="space-y-6 p-4 md:p-6 max-w-7xl mx-auto w-full">
       {/* Header */}
       <div>
         <h1 className="text-2xl font-bold text-foreground">Board Overview</h1>

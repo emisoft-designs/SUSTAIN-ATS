@@ -23,7 +23,7 @@ export default function BoardWorkforcePage() {
   const levelMax = Math.max(...levelData.map((l) => l.count), 1)
 
   return (
-    <div className="space-y-6 p-6">
+    <div className="space-y-6 p-4 md:p-6 max-w-7xl mx-auto w-full">
       <div>
         <h1 className="text-2xl font-bold">Workforce Overview</h1>
         <p className="text-sm text-muted-foreground mt-1">Headcount and distribution by department, location, and level</p>

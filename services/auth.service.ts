@@ -12,7 +12,6 @@ import {
     UserPreferenceUpdatePayload,
 } from "@/types"
 import apiClient from "@/lib/api-client"
-import { AUTH_TOKEN_KEY, REFRESH_TOKEN_KEY, USER_KEY } from "@/constants"
 import { PaginatedResponse } from "@/types"
 
 // ─── Route map ────────────────────────────────────────────────────────────────
@@ -153,25 +152,17 @@ export const authService = {
 
     // ── Client-side helpers ───────────────────────────────────────────────────
 
-    getStoredUser(): AuthUser | null {
-        if (typeof window === "undefined") return null
-        const stored = localStorage.getItem(USER_KEY)
-        if (!stored) return null
-        try {
-            return JSON.parse(stored) as AuthUser
-        } catch {
-            return null
-        }
-    },
-
-    storeUser(user: AuthUser): void {
-        if (typeof window !== "undefined") {
-            localStorage.setItem(USER_KEY, JSON.stringify(user))
-        }
-    },
-
+    /**
+     * Returns true when the non-httpOnly `user_role` routing cookie is present.
+     * This cookie is written by apiClient.setUserRole() on login and erased by
+     * apiClient.clearTokens() on logout — it acts as a lightweight session
+     * indicator without exposing any JWT material to JavaScript.
+     *
+     * On SSR (window undefined) always returns false so the /me query is
+     * disabled server-side, preventing a hydration mismatch.
+     */
     isAuthenticated(): boolean {
         if (typeof window === "undefined") return false
-        return !!localStorage.getItem(AUTH_TOKEN_KEY)
+        return document.cookie.split("; ").some((c) => c.startsWith("user_role="))
     },
 }

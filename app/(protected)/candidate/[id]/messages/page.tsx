@@ -12,7 +12,8 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useChatRooms, useChatMessages, useSendMessage } from '@/hooks'
 import { useQueryClient } from '@tanstack/react-query'
-import { QUERY_KEYS, AUTH_TOKEN_KEY, USER_ID_KEY } from '@/constants'
+import { QUERY_KEYS } from '@/constants'
+import { useAuth } from '@/hooks'
 import type { ChatRoom, ChatMessage } from '@/types/chats.types'
 
 const WS_BASE = (process.env.NEXT_PUBLIC_WS_URL ?? 'ws://localhost:8000').replace(/\/$/, '')
@@ -28,10 +29,9 @@ function useChatSocket(roomId: string | null, onMessage: (msg: ChatMessage) => v
   useEffect(() => {
     if (!roomId) return
 
-    const token = typeof window !== 'undefined' ? localStorage.getItem(AUTH_TOKEN_KEY) : null
-    if (!token) return
-
-    const url = `${WS_BASE}/ws/chat/${roomId}/?token=${encodeURIComponent(token)}`
+    // Browsers send cookies (including the httpOnly access_token) automatically
+    // on WebSocket upgrade requests to the backend domain.
+    const url = `${WS_BASE}/ws/chat/${roomId}/`
     const ws  = new WebSocket(url)
     wsRef.current = ws
 
@@ -81,10 +81,9 @@ export default function CandidateMessagesPage() {
   const [liveMessages, setLiveMessages]     = useState<ChatMessage[]>([])
   const messagesEndRef                      = useRef<HTMLDivElement>(null)
   const queryClient                         = useQueryClient()
+  const { user }                            = useAuth()
 
-  const currentUserId = typeof window !== 'undefined'
-    ? localStorage.getItem(USER_ID_KEY) ?? ''
-    : ''
+  const currentUserId = user?.id ?? ''
 
   const { data: rooms, isLoading: roomsLoading }       = useChatRooms()
   const { data: messages, isLoading: messagesLoading } = useChatMessages(selectedRoomId ?? '')

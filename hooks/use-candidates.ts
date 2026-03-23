@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { candidateService } from "@/services/candidate.service"
-import { QUERY_KEYS, STALE_TIMES, AUTH_TOKEN_KEY } from "@/constants"
+import { QUERY_KEYS, STALE_TIMES } from "@/constants"
 import type {
     CandidateFilters,
     VerificationFilters,
@@ -555,7 +555,7 @@ const WS_BASE =
  *
  * Call `startListening()` immediately after the resume upload mutation
  * succeeds.  The hook will:
- *   - Connect to  ws://.../ws/cv-processing/?token=<jwt>
+ *   - Connect to  ws://.../ws/cv-processing/  (cookies sent automatically)
  *   - Parse incoming { type: "cv_progress", payload } messages
  *   - Invalidate the profile query when step === "complete"
  *   - Automatically disconnect on complete / error / unmount
@@ -592,13 +592,9 @@ export function useCVProcessingSocket() {
     const startListening = useCallback(() => {
         disconnect() // close any previous connection
 
-        const token = typeof window !== 'undefined'
-            ? localStorage.getItem(AUTH_TOKEN_KEY)
-            : null
-
-        if (!token) return
-
-        const url = `${WS_BASE}/ws/cv-processing/?token=${encodeURIComponent(token)}`
+        // Browsers send cookies (including the httpOnly access_token) automatically
+        // on WebSocket upgrade requests to the backend domain — no token in URL.
+        const url = `${WS_BASE}/ws/cv-processing/`
         const ws  = new WebSocket(url)
         wsRef.current = ws
 
@@ -664,7 +660,7 @@ export function useCVProcessingSocket() {
  */
 export function useGenerateCVData(enabled: boolean) {
     return useQuery({
-        queryKey:  QUERY_KEYS.candidates.myProfile(),
+        queryKey:  QUERY_KEYS.candidates.cvData(),
         queryFn:   () => candidateService.getGeneratedCVData(),
         enabled,
         staleTime: 0,   // always fresh when printing
@@ -679,7 +675,6 @@ export function useGenerateCVData(enabled: boolean) {
  *   const { mutate, isPending } = useGenerateBio()
  *   mutate(undefined, { onSuccess: ({ bio }) => setFormData(p => ({ ...p, bio })) })
  */
-/** Generate an ATS-optimised professional summary from the candidate's profile. */
 export function useGenerateBio() {
     return useMutation({
         mutationFn: () => candidateService.generateBio(),

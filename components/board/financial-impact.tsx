@@ -29,14 +29,14 @@ export default function BoardFinancialImpactPage() {
   const { data: periods, isLoading: periodsLoading } = useFinancialPeriods()
 
   return (
-    <div className="space-y-6 p-6">
-      <div className="flex items-center justify-between">
+    <div className="space-y-6 p-4 md:p-6 max-w-7xl mx-auto w-full">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">Financial Impact</h1>
           <p className="text-sm text-muted-foreground mt-1">Recruitment cost, ROI, and budget utilisation</p>
         </div>
         <Select value={String(months)} onValueChange={(v) => setMonths(Number(v))}>
-          <SelectTrigger className="w-36">
+          <SelectTrigger className="w-36 self-start sm:self-auto">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

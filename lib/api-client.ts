@@ -1,4 +1,14 @@
 // src/services/api-client.ts
+//
+// Cookie-only authentication — no JWT stored in localStorage.
+// The Django backend sets httpOnly Secure cookies (access_token, refresh_token)
+// on every login / refresh response.  withCredentials: true makes Axios
+// include those cookies on every request automatically.
+//
+// Routing metadata (user_role, user_id) is stored in non-httpOnly cookies so
+// that the Next.js edge proxy (proxy.ts) and /dashboard/route.ts can read them
+// without touching the JWT at all.
+
 import axios, {
   AxiosError,
   AxiosInstance,
@@ -6,15 +16,17 @@ import axios, {
   AxiosResponse,
   InternalAxiosRequestConfig,
 } from "axios";
-import { API_BASE_URL, AUTH_TOKEN_KEY, REFRESH_TOKEN_KEY, USER_KEY, USER_ID_KEY } from "@/constants";
+import { API_BASE_URL } from "@/constants";
 
-// Must match the cookie name in proxy.ts (ACCESS_TOKEN_COOKIE).
-const PROXY_COOKIE = process.env.NEXT_PUBLIC_ACCESS_TOKEN_COOKIE ?? "access_token";
-// Simple cookie carrying the user's role — read by /dashboard/route.ts for server-side redirect.
+// Non-sensitive routing cookie — read by proxy.ts to gate protected routes
+// and by /dashboard/route.ts to build the ID-scoped redirect URL.
 const ROLE_COOKIE = "user_role";
 
+// Max-Age for routing cookies — match the backend refresh token lifetime (7 days)
+// so they survive browser restarts for the same duration as the session.
+const ROUTING_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
+
 // Keep in sync with proxy.ts — routes that require an authenticated session.
-// On public routes a refresh failure silently clears tokens but does NOT redirect.
 const PROTECTED_PREFIXES = [
   "/candidate",
   "/recruiter",
@@ -28,7 +40,7 @@ class ApiClient {
   private instance: AxiosInstance;
   private isRefreshing = false;
   private refreshQueue: Array<{
-    resolve: (value: string) => void;
+    resolve: () => void;
     reject: (reason: unknown) => void;
   }> = [];
 
@@ -36,33 +48,19 @@ class ApiClient {
     this.instance = axios.create({
       baseURL: API_BASE_URL,
       timeout: 30000,
+      withCredentials: true,   // send httpOnly JWT cookies on every request
       headers: {
         "Content-Type": "application/json",
       },
     });
 
     this.setupInterceptors();
-
-    // On module init, sync the proxy-readable cookie from localStorage.
-    // This covers page reloads where localStorage still has a valid token
-    // but the session cookie has expired or was never written.
-    this.syncCookies();
   }
 
   private setupInterceptors(): void {
-    // Request interceptor: attach access token
-    this.instance.interceptors.request.use(
-      (config: InternalAxiosRequestConfig) => {
-        const token = this.getAccessToken();
-        if (token) {
-          config.headers.Authorization = `Bearer ${token}`;
-        }
-        return config;
-      },
-      (error: AxiosError) => Promise.reject(error)
-    );
+    // No request interceptor — the browser sends httpOnly cookies automatically.
 
-    // Response interceptor: handle 401 and token refresh
+    // Response interceptor: handle 401 with cookie-based token refresh
     this.instance.interceptors.response.use(
       (response: AxiosResponse) => response,
       async (error: AxiosError) => {
@@ -70,8 +68,7 @@ class ApiClient {
           _retry?: boolean;
         };
 
-        // Don't intercept auth endpoints — let login/register/refresh errors
-        // propagate to the caller so real server messages reach the UI.
+        // Let auth endpoint errors propagate — real server messages reach the UI.
         const AUTH_ENDPOINTS = [
           "/accounts/auth/login/",
           "/accounts/auth/register/",
@@ -84,33 +81,28 @@ class ApiClient {
 
         if (error.response?.status === 401 && !originalRequest._retry && !isAuthEndpoint) {
           if (this.isRefreshing) {
-            return new Promise((resolve, reject) => {
+            // Queue concurrent requests until the refresh completes
+            return new Promise<void>((resolve, reject) => {
               this.refreshQueue.push({ resolve, reject });
-            }).then((token) => {
-              originalRequest.headers.Authorization = `Bearer ${token}`;
-              return this.instance(originalRequest);
-            });
+            }).then(() => this.instance(originalRequest));
           }
 
           originalRequest._retry = true;
           this.isRefreshing = true;
 
           try {
-            const refreshToken = this.getRefreshToken();
-            if (!refreshToken) throw new Error("No refresh token");
+            // Empty body — the refresh_token httpOnly cookie is sent automatically.
+            // The backend reads it, validates it, and responds with Set-Cookie
+            // headers that update both httpOnly cookies in the browser.
+            await axios.post(
+              `${API_BASE_URL}/accounts/auth/refresh/`,
+              {},
+              { withCredentials: true }
+            );
 
-            const response = await axios.post(`${API_BASE_URL}/accounts/auth/refresh/`, {
-              refresh_token: refreshToken,
-            });
-
-            // Backend returns flat { access_token, refresh_token, ... }
-            const { access_token } = response.data;
-            this.setAccessToken(access_token);
-
-            this.refreshQueue.forEach((p) => p.resolve(access_token));
+            this.refreshQueue.forEach((p) => p.resolve());
             this.refreshQueue = [];
 
-            originalRequest.headers.Authorization = `Bearer ${access_token}`;
             return this.instance(originalRequest);
           } catch (refreshError) {
             this.refreshQueue.forEach((p) => p.reject(refreshError));
@@ -135,56 +127,21 @@ class ApiClient {
     );
   }
 
-  private getAccessToken(): string | null {
-    if (typeof window === "undefined") return null;
-    return localStorage.getItem(AUTH_TOKEN_KEY);
-  }
-
-  private getRefreshToken(): string | null {
-    if (typeof window === "undefined") return null;
-    return localStorage.getItem(REFRESH_TOKEN_KEY);
-  }
-
-  // ── Cookie helpers ────────────────────────────────────────────────────────
-  // The edge proxy (proxy.ts) and route handlers can only read cookies, not
-  // localStorage.  We keep two client-set cookies in sync:
-  //   PROXY_COOKIE  — presence signals "user is authenticated" to proxy.ts
-  //   ROLE_COOKIE   — user's role string, read by /dashboard/route.ts to
-  //                   redirect instantly to the correct role dashboard
-
-  private syncCookies(): void {
-    if (typeof window === "undefined") return
-    const token = localStorage.getItem(AUTH_TOKEN_KEY)
-    if (!token) return
-    this.writeProxyCookie(token)
-    try {
-      const stored = localStorage.getItem(USER_KEY)
-      if (stored) {
-        const user = JSON.parse(stored) as { role?: string; id?: string }
-        if (user.role) this.writeRoleCookie(user.role)
-        // Restore user_id cookie so /dashboard/route.ts can build the ID-scoped URL
-        if (user.id) this.writeUserCookie(user.id)
-      }
-    } catch { /* malformed stored user — cookies stay absent */ }
-  }
-
-  private writeProxyCookie(token: string): void {
-    const secure = location.protocol === "https:" ? "; Secure" : "";
-    document.cookie = `${PROXY_COOKIE}=${token}; path=/${secure}; SameSite=Lax`;
-  }
-
-  private writeUserCookie(id: string): void {
-    const secure = location.protocol === "https:" ? "; Secure" : ""
-    document.cookie = `user_id=${id}; path=/${secure}; SameSite=Lax`
-  }
-
-  private eraseProxyCookie(): void {
-    document.cookie = `${PROXY_COOKIE}=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax`;
-  }
+  // ── Routing cookie helpers ────────────────────────────────────────────────
+  // These write non-sensitive routing metadata (role, user_id) as regular
+  // (non-httpOnly) cookies.  They are NOT JWTs — they only exist so that:
+  //   • proxy.ts  can check session presence at the edge without JS
+  //   • /dashboard/route.ts  can build the correct ID-scoped redirect URL
+  // Both are given Max-Age = 7 days so they survive browser restarts.
 
   private writeRoleCookie(role: string): void {
     const secure = location.protocol === "https:" ? "; Secure" : "";
-    document.cookie = `${ROLE_COOKIE}=${role}; path=/${secure}; SameSite=Lax`;
+    document.cookie = `${ROLE_COOKIE}=${role}; path=/; Max-Age=${ROUTING_COOKIE_MAX_AGE}${secure}; SameSite=Lax`;
+  }
+
+  private writeUserCookie(id: string): void {
+    const secure = location.protocol === "https:" ? "; Secure" : "";
+    document.cookie = `user_id=${id}; path=/; Max-Age=${ROUTING_COOKIE_MAX_AGE}${secure}; SameSite=Lax`;
   }
 
   private eraseRoleCookie(): void {
@@ -193,45 +150,26 @@ class ApiClient {
 
   // ── Public API ────────────────────────────────────────────────────────────
 
-  /** Called by AuthProvider after login to write the role cookie. */
+  /** Write the user_role routing cookie after login. */
   setUserRole(role: string): void {
     if (typeof window !== "undefined") this.writeRoleCookie(role);
   }
 
-  
+  /** Write the user_id routing cookie after login. */
   setUserId(id: string): void {
-    if (typeof window !== "undefined") {
-      localStorage.setItem(USER_ID_KEY, id)
-      this.writeUserCookie(id)
-    }
+    if (typeof window !== "undefined") this.writeUserCookie(id);
   }
 
-  setAccessToken(token: string): void {
+  /**
+   * Erase routing cookies on logout.
+   * The backend clears the httpOnly JWT cookies via Set-Cookie on the logout response.
+   */
+  clearTokens(): void {
     if (typeof window !== "undefined") {
-      localStorage.setItem(AUTH_TOKEN_KEY, token);
-      this.writeProxyCookie(token);
+      this.eraseRoleCookie();
+      document.cookie = "user_id=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax";
     }
   }
-
-// In clearTokens(), add this line alongside where user_role is cleared:
-// document.cookie = 'user_id=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT'
-// localStorage.removeItem('sustain_user_id')
-  setRefreshToken(token: string): void {
-    if (typeof window !== "undefined") {
-      localStorage.setItem(REFRESH_TOKEN_KEY, token);
-    }
-  }
-
- clearTokens(): void {
-  if (typeof window !== "undefined") {
-    localStorage.removeItem(AUTH_TOKEN_KEY)
-    localStorage.removeItem(REFRESH_TOKEN_KEY)
-    localStorage.removeItem(USER_ID_KEY)
-    this.eraseProxyCookie()
-    this.eraseRoleCookie()
-    document.cookie = "user_id=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax"
-  }
-}
 
   private normalizeError(error: AxiosError): {
     message: string;

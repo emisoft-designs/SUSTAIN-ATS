@@ -11,13 +11,15 @@
  *    a single cache entry that any component can subscribe to.
  *
  * 2. GATE via `enabled: authService.isAuthenticated()`
- *    The query is skipped entirely when no token exists, preventing
- *    a guaranteed-401 round-trip on unauthenticated pages.
+ *    The query is skipped entirely when the user_role cookie is absent,
+ *    preventing a guaranteed-401 round-trip on unauthenticated pages.
  *
  * 3. LOGIN via useMutation
- *    On success: tokens are stored via apiClient helpers, the /me
+ *    On success: routing cookies (user_role, user_id) are written, the /me
  *    cache is seeded with setQueryData (no extra round-trip), and the
  *    user is redirected to their role dashboard.
+ *    JWT tokens are NOT stored in localStorage — the backend sets them as
+ *    httpOnly Secure cookies that the browser sends automatically.
  *
  * 4. LOGOUT via useMutation
  *    onSettled (not onSuccess) guarantees cleanup even when the server
@@ -54,7 +56,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const queryClient = useQueryClient()
 
     // ── Session query ───────────────────────────────────────────────────────
-    // Only enabled when a token is already in localStorage.
+    // Only enabled when the non-httpOnly user_role cookie is present.
     // On SSR: authService.isAuthenticated() returns false (window guard) →
     // query is disabled → no hydration mismatch.
 
@@ -80,29 +82,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             authService.login({ email, password }),
 
         onSuccess: (data: AuthResponse) => {
-            // 1. Persist tokens so the request interceptor can attach them.
-            //    Backend returns flat shape: { access_token, refresh_token, user, ... }
-            apiClient.setAccessToken(data.access_token)
-            apiClient.setRefreshToken(data.refresh_token)
-
-            // 2. Persist user to localStorage for fast session restore on next load.
-            authService.storeUser(data.user)
-
-            // 3. Write role + ID cookies so /dashboard/route.ts can redirect
-            //    server-side without needing to decode the JWT.
+            // 1. Write routing cookies so /dashboard/route.ts can redirect
+            //    server-side to the correct role-scoped URL without decoding the JWT.
+            //    The actual JWT is stored only in httpOnly cookies set by the backend.
             apiClient.setUserRole(data.user.role)
             apiClient.setUserId(data.user.id)
 
-            // 4. Seed the React Query cache — avoids a redundant /me request.
+            // 2. Seed the React Query cache — avoids a redundant /me request.
             queryClient.setQueryData<AuthUser>(QUERY_KEYS.me, data.user)
 
-            // 5. Notify user.
+            // 3. Notify user.
             toast.success(`Welcome back, ${data.user.first_name}!`)
 
-            // 6. Route through /dashboard — the server-side route handler reads
+            // 4. Route through /dashboard — the server-side route handler reads
             //    the user_role + user_id cookies and issues a 307 to the correct
             //    role-scoped URL (e.g. /candidate/{id}/ or /recruiter/{id}/).
-            //    This avoids duplicating the ID-scoped URL-building logic here.
             router.push("/dashboard")
         },
     })

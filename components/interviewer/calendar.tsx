@@ -428,7 +428,7 @@ export default function InterviewCalendar() {
   const selectedProcess = selectedEvent ? getProcessForInterview(selectedEvent) : null
 
   return (
-    <div className="flex h-full min-h-[calc(100vh-120px)] flex-col gap-6 p-6">
+    <div className="flex h-full min-h-[calc(100svh-120px)] flex-col gap-6 p-4 md:p-6 max-w-7xl mx-auto w-full">
       {/* ------------------------------------------------------------------ */}
       {/* Header                                                               */}
       {/* ------------------------------------------------------------------ */}
