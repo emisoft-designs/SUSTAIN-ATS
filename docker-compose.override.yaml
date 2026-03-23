@@ -30,9 +30,9 @@ services:
       - /app/.cache             # keep pre-downloaded HF model from image
     environment:
       DEBUG: "True"
-    # Daphne + migration startup: allow up to 90s
+    # Daphne + migration startup: allow up to 180s (wait_for_db=45s + migrate + daphne)
     healthcheck:
-      start_period: 90s
+      start_period: 180s
 
   celery:
     build:
