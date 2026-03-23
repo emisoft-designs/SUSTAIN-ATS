@@ -401,6 +401,10 @@ CORS_ALLOW_CREDENTIALS = True   # already set in your settings — confirm it's 
 cors_env = os.getenv("CORS_ALLOWED_ORIGINS", "")
 CORS_ALLOWED_ORIGINS = [origin.strip() for origin in cors_env.split(",") if origin.strip()]
 
+# Required by Django 4.0+ for cross-origin requests when CsrfViewMiddleware is active.
+# Mirrors CORS_ALLOWED_ORIGINS so the two lists stay in sync automatically.
+CSRF_TRUSTED_ORIGINS = CORS_ALLOWED_ORIGINS
+
 # ── Django session & CSRF cookies — must match JWT cookie settings ─────────────
 # SameSite=None + Secure=True required for cross-origin requests with credentials.
 SESSION_COOKIE_SAMESITE = "None"
