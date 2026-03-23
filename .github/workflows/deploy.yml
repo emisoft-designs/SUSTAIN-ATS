@@ -195,7 +195,8 @@ jobs:
             --set-env-vars "ADMIN_EMAIL=${{ secrets.ADMIN_EMAIL }}" \
             --set-env-vars "ADMIN_PASSWORD=${{ secrets.ADMIN_PASSWORD }}" \
             --set-env-vars "ADMIN_FIRSTNAME=${{ secrets.ADMIN_FIRSTNAME }}" \
-            --set-env-vars "ADMIN_LASTNAME=${{ secrets.ADMIN_LASTNAME }}"
+            --set-env-vars "ADMIN_LASTNAME=${{ secrets.ADMIN_LASTNAME }}" \
+            --set-env-vars "FRONTEND_URL=${{ secrets.FRONTEND_URL }}"
 
       # ── 10. Deploy Celery worker ──────────────────────────────────────────────
       - name: Deploy Celery worker
