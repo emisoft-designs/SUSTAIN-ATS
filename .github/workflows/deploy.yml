@@ -40,7 +40,7 @@ jobs:
           docker build \
             --tag "$IMAGE:${{ github.sha }}" \
             --tag "$IMAGE:latest" \
-            ./server
+            .
           docker push "$IMAGE:${{ github.sha }}"
           docker push "$IMAGE:latest"
 
