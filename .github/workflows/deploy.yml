@@ -52,7 +52,7 @@ jobs:
             --region "$REGION" \
             --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
             --set-env-vars "DEBUG=False" \
-            --set-env-vars "ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
+            --set-env-vars "^|^ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
             --set-env-vars "ENGINE=django.db.backends.postgresql_psycopg2" \
             --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
             --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
@@ -83,7 +83,7 @@ jobs:
             --region "$REGION" \
             --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
             --set-env-vars "DEBUG=False" \
-            --set-env-vars "ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
+            --set-env-vars "^|^ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
             --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
             --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
             --set-env-vars "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" \
@@ -109,7 +109,7 @@ jobs:
             --region "$REGION" \
             --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
             --set-env-vars "DEBUG=False" \
-            --set-env-vars "ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
+            --set-env-vars "^|^ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
             --set-env-vars "ENGINE=django.db.backends.postgresql_psycopg2" \
             --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
             --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
@@ -150,8 +150,8 @@ jobs:
             --concurrency 80 \
             --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
             --set-env-vars "DEBUG=False" \
-            --set-env-vars "ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
-            --set-env-vars "CORS_ALLOWED_ORIGINS=${{ secrets.CORS_ALLOWED_ORIGINS }}" \
+            --set-env-vars "^|^ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
+            --set-env-vars "^|^CORS_ALLOWED_ORIGINS=${{ secrets.CORS_ALLOWED_ORIGINS }}" \
             --set-env-vars "ENGINE=django.db.backends.postgresql_psycopg2" \
             --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
             --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
@@ -209,7 +209,7 @@ jobs:
             --concurrency 1 \
             --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
             --set-env-vars "DEBUG=False" \
-            --set-env-vars "ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
+            --set-env-vars "^|^ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
             --set-env-vars "ENGINE=django.db.backends.postgresql_psycopg2" \
             --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
             --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
@@ -260,7 +260,7 @@ jobs:
             --concurrency 1 \
             --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
             --set-env-vars "DEBUG=False" \
-            --set-env-vars "ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
+            --set-env-vars "^|^ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
             --set-env-vars "ENGINE=django.db.backends.postgresql_psycopg2" \
             --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
             --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
