@@ -191,10 +191,101 @@ jobs:
             --set-env-vars "ADMIN_FIRSTNAME=${{ secrets.ADMIN_FIRSTNAME }}" \
             --set-env-vars "ADMIN_LASTNAME=${{ secrets.ADMIN_LASTNAME }}"
 
-      # ── 10. Output service URL ────────────────────────────────────────────────
-      - name: Get service URL
+      # ── 10. Deploy Celery worker ──────────────────────────────────────────────
+      - name: Deploy Celery worker
         run: |
-          URL=$(gcloud run services describe "$SERVICE" \
+          gcloud run deploy "$SERVICE-worker" \
+            --image "$IMAGE:${{ github.sha }}" \
+            --args "worker" \
             --region "$REGION" \
-            --format "value(status.url)")
-          echo "Service deployed to: $URL"
+            --platform managed \
+            --no-allow-unauthenticated \
+            --port 8000 \
+            --min-instances 0 \
+            --max-instances 3 \
+            --memory 1Gi \
+            --cpu 1 \
+            --timeout 3600 \
+            --concurrency 1 \
+            --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
+            --set-env-vars "DEBUG=False" \
+            --set-env-vars "ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
+            --set-env-vars "ENGINE=django.db.backends.postgresql_psycopg2" \
+            --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
+            --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
+            --set-env-vars "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" \
+            --set-env-vars "DB_HOST=${{ secrets.DB_HOST }}" \
+            --set-env-vars "DB_PORT=${{ secrets.DB_PORT }}" \
+            --set-env-vars "TD_CONNECTION_URL=${{ secrets.TD_CONNECTION_URL }}" \
+            --set-env-vars "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" \
+            --set-env-vars "SUPABASE_KEY=${{ secrets.SUPABASE_KEY }}" \
+            --set-env-vars "SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}" \
+            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=${{ secrets.SUPABASE_SERVICE_ROLE_SECRET }}" \
+            --set-env-vars "SUPABASE_JWT_PUBLIC_KEY=${{ secrets.SUPABASE_JWT_PUBLIC_KEY }}" \
+            --set-env-vars "SUPABASE_BUCKET=${{ secrets.SUPABASE_BUCKET }}" \
+            --set-env-vars "SUPABASE_DOCUMENTS_BUCKET=${{ secrets.SUPABASE_DOCUMENTS_BUCKET }}" \
+            --set-env-vars "REDIS_URL=${{ secrets.REDIS_URL }}" \
+            --set-env-vars "CELERY_BROKER_URL=${{ secrets.CELERY_BROKER_URL }}" \
+            --set-env-vars "CELERY_RESULT_BACKEND=${{ secrets.CELERY_RESULT_BACKEND }}" \
+            --set-env-vars "UPSTASH_REDIS_REST_URL=${{ secrets.UPSTASH_REDIS_REST_URL }}" \
+            --set-env-vars "UPSTASH_REDIS_REST_TOKEN=${{ secrets.UPSTASH_REDIS_REST_TOKEN }}" \
+            --set-env-vars "UPSTASH_BROKER_REST_URL=${{ secrets.UPSTASH_BROKER_REST_URL }}" \
+            --set-env-vars "UPSTASH_BROKER_REST_TOKEN=${{ secrets.UPSTASH_BROKER_REST_TOKEN }}" \
+            --set-env-vars "UPSTASH_BACKEND_REST_URL=${{ secrets.UPSTASH_BACKEND_REST_URL }}" \
+            --set-env-vars "UPSTASH_BACKEND_REST_TOKEN=${{ secrets.UPSTASH_BACKEND_REST_TOKEN }}" \
+            --set-env-vars "ANTHROPIC_API_KEY=${{ secrets.ANTHROPIC_API_KEY }}" \
+            --set-env-vars "OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}" \
+            --set-env-vars "GOOGLE_API_KEY=${{ secrets.GOOGLE_API_KEY }}" \
+            --set-env-vars "GOOGLE_CSE_ID=${{ secrets.GOOGLE_CSE_ID }}" \
+            --set-env-vars "OPENROUTER_API_KEY1=${{ secrets.OPENROUTER_API_KEY1 }}" \
+            --set-env-vars "EMBEDDING_MODEL=${{ secrets.EMBEDDING_MODEL }}" \
+            --set-env-vars "RERANKER_MODEL=${{ secrets.RERANKER_MODEL }}" \
+            --set-env-vars "LLM_MODEL=${{ secrets.LLM_MODEL }}"
+
+      # ── 11. Deploy Celery Beat scheduler ─────────────────────────────────────
+      - name: Deploy Celery Beat scheduler
+        run: |
+          gcloud run deploy "$SERVICE-beat" \
+            --image "$IMAGE:${{ github.sha }}" \
+            --args "beat" \
+            --region "$REGION" \
+            --platform managed \
+            --no-allow-unauthenticated \
+            --port 8000 \
+            --min-instances 1 \
+            --max-instances 1 \
+            --memory 512Mi \
+            --cpu 1 \
+            --timeout 3600 \
+            --concurrency 1 \
+            --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
+            --set-env-vars "DEBUG=False" \
+            --set-env-vars "ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
+            --set-env-vars "ENGINE=django.db.backends.postgresql_psycopg2" \
+            --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
+            --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
+            --set-env-vars "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" \
+            --set-env-vars "DB_HOST=${{ secrets.DB_HOST }}" \
+            --set-env-vars "DB_PORT=${{ secrets.DB_PORT }}" \
+            --set-env-vars "TD_CONNECTION_URL=${{ secrets.TD_CONNECTION_URL }}" \
+            --set-env-vars "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" \
+            --set-env-vars "SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}" \
+            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=${{ secrets.SUPABASE_SERVICE_ROLE_SECRET }}" \
+            --set-env-vars "REDIS_URL=${{ secrets.REDIS_URL }}" \
+            --set-env-vars "CELERY_BROKER_URL=${{ secrets.CELERY_BROKER_URL }}" \
+            --set-env-vars "CELERY_RESULT_BACKEND=${{ secrets.CELERY_RESULT_BACKEND }}" \
+            --set-env-vars "UPSTASH_BROKER_REST_URL=${{ secrets.UPSTASH_BROKER_REST_URL }}" \
+            --set-env-vars "UPSTASH_BROKER_REST_TOKEN=${{ secrets.UPSTASH_BROKER_REST_TOKEN }}"
+
+      # ── 12. Output service URLs ───────────────────────────────────────────────
+      - name: Get service URLs
+        run: |
+          WEB=$(gcloud run services describe "$SERVICE" \
+            --region "$REGION" --format "value(status.url)")
+          WORKER=$(gcloud run services describe "$SERVICE-worker" \
+            --region "$REGION" --format "value(status.url)")
+          BEAT=$(gcloud run services describe "$SERVICE-beat" \
+            --region "$REGION" --format "value(status.url)")
+          echo "Web:    $WEB"
+          echo "Worker: $WORKER"
+          echo "Beat:   $BEAT"

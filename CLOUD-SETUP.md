@@ -18,9 +18,10 @@ to Google Cloud Run using the GitHub Actions CI/CD pipeline.
 9. [Post-Deployment Configuration](#9-post-deployment-configuration)
 10. [Verifying the Deployment](#10-verifying-the-deployment)
 11. [CI/CD Pipeline Reference](#11-cicd-pipeline-reference)
-12. [Ongoing Deployments](#12-ongoing-deployments)
-13. [Troubleshooting](#13-troubleshooting)
-14. [Cost & Scaling Notes](#14-cost--scaling-notes)
+12. [Celery Worker & Beat on Cloud Run](#12-celery-worker--beat-on-cloud-run)
+13. [Ongoing Deployments](#13-ongoing-deployments)
+14. [Troubleshooting](#14-troubleshooting)
+15. [Cost & Scaling Notes](#15-cost--scaling-notes)
 
 ---
 
@@ -29,24 +30,32 @@ to Google Cloud Run using the GitHub Actions CI/CD pipeline.
 ```
 ┌─────────────────────────────────────────────────────────┐
 │  GitHub (emisoft-designs/SUSTAIN-ATS-SERVER)             │
-│  push to main  →  GitHub Actions workflow                │
+│  push to main  →  GitHub Actions workflow (12 steps)     │
 └───────────────────────────┬─────────────────────────────┘
                             │
-                            ▼
+              Single Docker image built once
+              gcr.io/sustain-ats-server/sustain-ats-server:<sha>
+                            │
+              ┌─────────────┼──────────────┐
+              ▼             ▼              ▼
 ┌─────────────────────────────────────────────────────────┐
 │  Google Cloud Platform  (project: sustain-ats-server)    │
 │                                                          │
-│  gcr.io/sustain-ats-server/sustain-ats-server            │
-│  (Container Registry — stores Docker images)             │
-│                                                          │
-│  Cloud Run Jobs (one-off tasks per deploy):              │
-│    migrate-job-N      →  manage.py migrate               │
+│  Cloud Run Jobs (one-off per deploy):                    │
+│    migrate-job-N       →  manage.py migrate              │
 │    collectstatic-job-N →  manage.py collectstatic        │
-│    superadmin-job-N   →  manage.py create_superadmin     │
+│    superadmin-job-N    →  manage.py create_superadmin    │
 │                                                          │
-│  Cloud Run Service: sustain-ats-server                   │
-│    Django + Daphne (ASGI) on port 8000                   │
-│    Public HTTPS URL  (--allow-unauthenticated)           │
+│  Cloud Run Services (long-running, same image):          │
+│    sustain-ats-server         CMD: start web             │
+│      Django/Daphne ASGI · port 8000 · public HTTPS       │
+│                                                          │
+│    sustain-ats-server-worker  CMD: start worker          │
+│      Celery worker · port 8000 (health) · internal       │
+│                                                          │
+│    sustain-ats-server-beat    CMD: start beat            │
+│      Celery Beat · port 8000 (health) · internal         │
+│      min-instances=1 (always on — scheduler must run)    │
 └──────────┬───────────────────────────────────────────────┘
            │
      ┌─────┴──────┐
@@ -54,14 +63,12 @@ to Google Cloud Run using the GitHub Actions CI/CD pipeline.
      │  Services  │
      └────────────┘
      Supabase Postgres   (database + auth)
-     Upstash Redis x3    (cache, broker, results)
+     Upstash Redis x3    (cache/channels · broker · results)
      SendGrid            (email)
      Google Gemini/AI    (LLM)
 ```
 
 **What this guide does NOT cover:**
-- Celery worker deployment (requires a separate Cloud Run service or GKE)
-- Celery Beat scheduler deployment (same — separate service)
 - Custom domain / SSL certificate mapping
 - Cloud CDN for static files
 
@@ -363,8 +370,10 @@ git push origin master:main
 | 6 | Cloud Run Job: `manage.py migrate --noinput` | ~30s |
 | 7 | Cloud Run Job: `manage.py collectstatic --noinput --clear` | ~20s |
 | 8 | Cloud Run Job: `manage.py create_superadmin` (idempotent) | ~20s |
-| 9 | Deploy Cloud Run service with all env vars | ~60s |
-| 10 | Print deployed service URL | ~5s |
+| 9 | Deploy **web** service (`start web`) — public HTTPS | ~60s |
+| 10 | Deploy **worker** service (`start worker`) — internal | ~60s |
+| 11 | Deploy **beat** service (`start beat`) — internal, always-on | ~60s |
+| 12 | Print all three service URLs | ~5s |
 
 Monitor live at:
 `https://github.com/emisoft-designs/SUSTAIN-ATS-SERVER/actions`
@@ -531,7 +540,144 @@ credentials. Authentication of actual users is handled by Supabase JWT
 
 ---
 
-## 12. Ongoing Deployments
+## 12. Celery Worker & Beat on Cloud Run
+
+### How it works — one image, three services
+
+All three Cloud Run services (**web**, **worker**, **beat**) use the **exact
+same Docker image**. The only difference is the `--args` flag passed to the
+container, which changes which mode `manage.py start` runs:
+
+| Cloud Run service | Args | What runs |
+|-------------------|------|-----------|
+| `sustain-ats-server` | `web` | Daphne ASGI server (Django API + WebSockets) |
+| `sustain-ats-server-worker` | `worker` | Celery worker (processes async tasks) |
+| `sustain-ats-server-beat` | `beat` | Celery Beat (schedules periodic tasks) |
+
+The Dockerfile sets:
+```
+ENTRYPOINT ["python", "manage.py", "start"]
+CMD ["web"]
+```
+
+So `--args "worker"` produces `python manage.py start worker` inside the
+container, and `--args "beat"` produces `python manage.py start beat`.
+
+### Why worker and beat need a health endpoint
+
+Cloud Run requires every service to listen on port 8000 and respond to HTTP
+requests — if no response comes back during startup, Cloud Run marks the
+container unhealthy and restarts it continuously.
+
+Celery worker and Beat are not HTTP servers, so `start.py` runs a minimal
+daemon health server in a background thread **before** launching Celery as a
+subprocess. The health endpoint at `GET /` returns `200 {"status":"ok"}`.
+
+```
+Container startup (worker/beat mode):
+  1. _start_health_server()   → thread: HTTPServer on :8000 (daemon)
+  2. subprocess.run(celery …) → foreground: Celery worker or Beat process
+  3. sys.exit(returncode)     → if Celery exits, container exits too
+                                 Cloud Run restarts it automatically
+```
+
+### Access control
+
+The worker and beat services are deployed with `--no-allow-unauthenticated`.
+They are **not publicly reachable** — they only respond to requests carrying
+a valid Google identity token. Your Next.js frontend never talks to them
+directly; they only consume tasks from the Upstash Redis broker queue.
+
+### Scaling behaviour
+
+| Service | `min-instances` | `max-instances` | Why |
+|---------|----------------|----------------|-----|
+| `web` | 0 | 10 | Scales to zero when idle; scales out under load |
+| `worker` | 0 | 3 | Scales to zero when queue is empty |
+| `beat` | **1** | 1 | Must always be running — exactly one Beat instance to avoid duplicate scheduled tasks |
+
+> **Important:** `--concurrency 1` is set on both worker and beat. Cloud Run
+> sends one concurrent request per container instance. Celery's own internal
+> concurrency handles task parallelism within a single worker instance.
+
+### Deployment steps (automated by workflow)
+
+Steps 10 and 11 in the CI/CD pipeline deploy the worker and beat services
+automatically on every push to `main`. No manual action required after the
+first setup.
+
+To deploy manually (e.g. for initial setup or rollback):
+
+**Worker:**
+```bash
+gcloud run deploy sustain-ats-server-worker \
+  --image gcr.io/sustain-ats-server/sustain-ats-server:latest \
+  --args "worker" \
+  --region europe-west1 \
+  --no-allow-unauthenticated \
+  --port 8000 \
+  --min-instances 0 --max-instances 3 \
+  --memory 1Gi --cpu 1 \
+  --timeout 3600 --concurrency 1
+  # + all --set-env-vars (same as web service)
+```
+
+**Beat:**
+```bash
+gcloud run deploy sustain-ats-server-beat \
+  --image gcr.io/sustain-ats-server/sustain-ats-server:latest \
+  --args "beat" \
+  --region europe-west1 \
+  --no-allow-unauthenticated \
+  --port 8000 \
+  --min-instances 1 --max-instances 1 \
+  --memory 512Mi --cpu 1 \
+  --timeout 3600 --concurrency 1
+  # + all --set-env-vars (same as web service)
+```
+
+### Verifying worker and beat are running
+
+List all three services:
+```bash
+gcloud run services list --region europe-west1 --project sustain-ats-server
+```
+
+Expected output:
+```
+SERVICE                      REGION        URL                               LAST DEPLOYED
+sustain-ats-server           europe-west1  https://sustain-ats-server-...    ...
+sustain-ats-server-worker    europe-west1  https://sustain-ats-server-...    ...
+sustain-ats-server-beat      europe-west1  https://sustain-ats-server-...    ...
+```
+
+View worker logs:
+```bash
+gcloud run services logs tail sustain-ats-server-worker --region europe-west1
+```
+
+View beat logs:
+```bash
+gcloud run services logs tail sustain-ats-server-beat --region europe-west1
+```
+
+A healthy worker log shows:
+```
+[start] mode=worker
+[start] Starting Celery worker (concurrency=4)...
+[celery] celery@... ready.
+```
+
+A healthy beat log shows:
+```
+[start] mode=beat
+[start] Starting Celery beat...
+[celery] beat: Starting...
+```
+
+---
+
+## 13. Ongoing Deployments
 
 Every push to `main` automatically triggers a full deploy:
 
@@ -566,7 +712,7 @@ gcloud run services update-traffic sustain-ats-server \
 
 ---
 
-## 13. Troubleshooting
+## 14. Troubleshooting
 
 ### Workflow fails at Step 2 (GCP auth)
 
@@ -709,7 +855,7 @@ Then re-trigger the workflow.
 
 ---
 
-## 14. Cost & Scaling Notes
+## 15. Cost & Scaling Notes
 
 ### Cloud Run pricing (as of 2025)
 

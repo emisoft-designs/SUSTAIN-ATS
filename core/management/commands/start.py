@@ -7,16 +7,24 @@ Replaces scripts/start.sh — no shell script, no CRLF issues.
 Usage:
     python manage.py start web     — wait_for_db → migrate → collectstatic → daphne (ASGI, production-like)
     python manage.py start dev     — wait_for_db → migrate → daphne + watchmedo auto-reload (dev, WebSocket-capable)
-    python manage.py start worker  — wait_for_db → celery worker
-    python manage.py start beat    — wait_for_db → celery beat
+    python manage.py start worker  — wait_for_db → celery worker  (+ health endpoint on :8000)
+    python manage.py start beat    — wait_for_db → celery beat    (+ health endpoint on :8000)
 
 Why `dev` instead of `runserver`:
     Django's runserver is WSGI-only — WebSocket connections always return 404.
     `dev` mode runs Daphne (ASGI) wrapped in watchmedo so files auto-reload on save,
     giving the same DX as runserver with full WebSocket support.
+
+Worker/Beat health endpoint:
+    Cloud Run requires every service to listen on the configured port (default 8000).
+    For worker and beat modes a minimal HTTP health server is started in a daemon
+    thread before Celery is launched as a subprocess.  GET / → 200 OK {"status":"ok"}.
 """
 import os
 import sys
+import subprocess
+import threading
+from http.server import HTTPServer, BaseHTTPRequestHandler
 
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
@@ -139,16 +147,45 @@ class Command(BaseCommand):
 
     def _start_worker(self, concurrency: int):
         self.stdout.write(f"[start] Starting Celery worker (concurrency={concurrency})...")
-        os.execvp('celery', [
+        _start_health_server()
+        proc = subprocess.run([
             'celery', '-A', 'config.celery', 'worker',
             '--loglevel=info',
             f'--concurrency={concurrency}',
             '--max-tasks-per-child=500',
         ])
+        sys.exit(proc.returncode)
 
     def _start_beat(self):
         self.stdout.write("[start] Starting Celery beat...")
-        os.execvp('celery', [
+        _start_health_server()
+        proc = subprocess.run([
             'celery', '-A', 'config.celery', 'beat',
             '--loglevel=info',
         ])
+        sys.exit(proc.returncode)
+
+
+# ---------------------------------------------------------------------------
+# Minimal HTTP health server for worker / beat Cloud Run services
+# ---------------------------------------------------------------------------
+class _HealthHandler(BaseHTTPRequestHandler):
+    """Responds to any GET with 200 OK — satisfies Cloud Run health checks."""
+
+    def do_GET(self):
+        body = b'{"status":"ok"}'
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass  # suppress per-request access logs
+
+
+def _start_health_server(port: int = 8000) -> None:
+    """Start a daemon HTTP health server on *port* in a background thread."""
+    server = HTTPServer(('0.0.0.0', port), _HealthHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
