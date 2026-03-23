@@ -51,8 +51,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 LOG_DIR = BASE_DIR / "logs"
 LOG_DIR.mkdir(exist_ok=True)
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
-DEBUG = os.getenv("DEBUG", False)
-ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS").split(",")
+# os.getenv always returns a string; "False" is truthy, so we must parse it explicitly.
+DEBUG = os.getenv("DEBUG", "False").lower() in ("true", "1", "yes")
+ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
 
 DJANGO_APPS = [
     "django.contrib.admin",
@@ -354,16 +355,20 @@ CHANNEL_LAYERS = {
 # ── Cookie-based auth settings ────────────────────────────────────────────────
 # These control the httpOnly cookies set by LoginView / RegisterView.
 
-# SameSite=None is required when the frontend is on a different domain/origin.
+# SameSite=None is required when the frontend is on a different origin.
 # SameSite=None MUST be paired with Secure=True — browsers reject it otherwise.
-# In local dev use a reverse-proxy (e.g. Caddy) that serves both on HTTPS,
-# or set COOKIE_SAMESITE=Lax in your local .env if both run on localhost.
-COOKIE_SECURE   = True          # Required by SameSite=None; always use HTTPS
-COOKIE_SAMESITE = "None"        # Cross-origin frontend ↔ backend cookie delivery
+#
+# Production (Cloud Run ↔ Vercel):  COOKIE_SECURE=True  COOKIE_SAMESITE=None
+# Local dev (HTTP localhost):        COOKIE_SECURE=False COOKIE_SAMESITE=Lax
+#   → set these in docker-compose.override.yaml or your local .env
+#
+# IMPORTANT: never hard-code True/None here — it breaks local dev over HTTP.
+COOKIE_SECURE   = os.getenv("COOKIE_SECURE",   "True").lower()  in ("true", "1", "yes")
+COOKIE_SAMESITE = os.getenv("COOKIE_SAMESITE", "None")   # "None" | "Lax" | "Strict"
 
 # None   = cookie scoped to current domain only  (e.g. api.yourdomain.com)
 # ".yourdomain.com" = shared across all subdomains (api + app + www)
-COOKIE_DOMAIN   = None
+COOKIE_DOMAIN   = os.getenv("COOKIE_DOMAIN", None) or None
 
 # Cookie names — change only if you have a naming conflict
 ACCESS_TOKEN_COOKIE  = "access_token"
@@ -405,12 +410,13 @@ CORS_ALLOWED_ORIGINS = [origin.strip() for origin in cors_env.split(",") if orig
 # Mirrors CORS_ALLOWED_ORIGINS so the two lists stay in sync automatically.
 CSRF_TRUSTED_ORIGINS = CORS_ALLOWED_ORIGINS
 
-# ── Django session & CSRF cookies — must match JWT cookie settings ─────────────
-# SameSite=None + Secure=True required for cross-origin requests with credentials.
-SESSION_COOKIE_SAMESITE = "None"
-SESSION_COOKIE_SECURE   = True
-CSRF_COOKIE_SAMESITE    = "None"
-CSRF_COOKIE_SECURE      = True
+# ── Django session & CSRF cookies — mirror JWT cookie settings ─────────────────
+# These follow COOKIE_SECURE / COOKIE_SAMESITE so local dev and prod stay in sync
+# without manual tweaks.
+SESSION_COOKIE_SAMESITE = COOKIE_SAMESITE
+SESSION_COOKIE_SECURE   = COOKIE_SECURE
+CSRF_COOKIE_SAMESITE    = COOKIE_SAMESITE
+CSRF_COOKIE_SECURE      = COOKIE_SECURE
 
 
 # ---------------------------------------------------------------------------

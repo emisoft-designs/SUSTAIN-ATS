@@ -35,9 +35,14 @@ jobs:
         run: gcloud auth configure-docker ${{ secrets.GCP_REGION }}-docker.pkg.dev --quiet
 
       # ── 5. Build & push image ─────────────────────────────────────────────────
+      # Uses the previously pushed `latest` tag as a layer cache so unchanged
+      # layers are not re-downloaded on every run.  Falls back gracefully when
+      # no prior image exists (first deploy).
       - name: Build and push Docker image
         run: |
+          docker pull "$IMAGE:latest" 2>/dev/null || true
           docker build \
+            --cache-from "$IMAGE:latest" \
             --tag "$IMAGE:${{ github.sha }}" \
             --tag "$IMAGE:latest" \
             .
@@ -140,6 +145,10 @@ jobs:
             --wait
 
       # ── 9. Deploy service to Cloud Run ────────────────────────────────────────
+      # SKIP_STARTUP_COMMANDS=true: migrate/collectstatic/create_superadmin already
+      # ran in steps 6-8 above.  Skipping them here eliminates 60-120s of cold-start
+      # latency on every Cloud Run container startup and avoids race conditions during
+      # rolling deployments with multiple instances starting simultaneously.
       - name: Deploy to Cloud Run
         run: |
           gcloud run deploy "$SERVICE" \
@@ -196,9 +205,15 @@ jobs:
             --set-env-vars "ADMIN_PASSWORD=${{ secrets.ADMIN_PASSWORD }}" \
             --set-env-vars "ADMIN_FIRSTNAME=${{ secrets.ADMIN_FIRSTNAME }}" \
             --set-env-vars "ADMIN_LASTNAME=${{ secrets.ADMIN_LASTNAME }}" \
-            --set-env-vars "FRONTEND_URL=${{ secrets.FRONTEND_URL }}"
+            --set-env-vars "FRONTEND_URL=${{ secrets.FRONTEND_URL }}" \
+            --set-env-vars "COOKIE_SECURE=True" \
+            --set-env-vars "COOKIE_SAMESITE=None" \
+            --set-env-vars "SKIP_STARTUP_COMMANDS=true"
 
       # ── 10. Deploy Celery worker ──────────────────────────────────────────────
+      # min-instances=1: keeps at least one worker alive so in-flight Celery tasks
+      # are not killed when Cloud Run scales to zero.  Celery workers are long-running
+      # processes — scale-to-zero would terminate tasks mid-flight.
       - name: Deploy Celery worker
         run: |
           gcloud run deploy "$SERVICE-worker" \
@@ -208,7 +223,7 @@ jobs:
             --platform managed \
             --no-allow-unauthenticated \
             --port 8000 \
-            --min-instances 0 \
+            --min-instances 1 \
             --max-instances 3 \
             --memory 1Gi \
             --cpu 1 \

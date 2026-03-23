@@ -19,32 +19,22 @@
 services:
 
   web:
-    entrypoint: ["python", "manage.py", "start"]
-    command: ["dev"]
-    ports:
-      - "8000:8000"             # direct access for dev debugging
-    volumes:
-      - .:/app                  # live source mount
-      - /app/.venv              # keep container's venv, don't overwrite with host
-      - /app/staticfiles        # keep container's staticfiles
-      - /app/.cache             # keep pre-downloaded HF model from image
-    environment:
-      DEBUG: "True"
-    # Daphne + migration startup: allow up to 180s (wait_for_db=45s + migrate + daphne)
-    healthcheck:
-      start_period: 180s
-
-  celery:
-    build:
-      context: .
-      dockerfile: Dockerfile.worker   # must match prod to include the ML stack
-      args:
-        TORCH_VARIANT: cpu            # always CPU in dev
+    command: dev
     volumes:
       - .:/app
       - /app/.venv
-      - /app/.cache             # keep pre-downloaded HF model from image
+    environment:
+      DEBUG: "True"
+      # Cookie flags for local dev (HTTP, same-origin localhost).
+      # Production uses COOKIE_SECURE=True + COOKIE_SAMESITE=None (set in deploy.yml).
+      # SameSite=None requires Secure=True — browsers reject it over plain HTTP,
+      # so we use Lax here which works fine when frontend and backend are both on localhost.
+      COOKIE_SECURE: "False"
+      COOKIE_SAMESITE: "Lax"
+      # Skip redundant startup commands (migrate/collectstatic run automatically in dev mode)
+      SKIP_STARTUP_COMMANDS: "False"
 
-  # celery-beat: no bind mount — beat only reads task schedules,
-  # doesn't benefit from live code reload, and avoids WSL2 mount race.
-  # It uses the lean Dockerfile (no ML needed for scheduling).
+  celery:
+    volumes:
+      - .:/app
+      - /app/.venv

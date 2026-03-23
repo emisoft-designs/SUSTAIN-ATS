@@ -1,5 +1,5 @@
 """
-core/management/commands/runserver.py
+server/core/management/commands/runserver.py
 
 Overrides the default runserver command to wait for the database to become
 reachable before starting the server. Useful when the remote Supabase DB

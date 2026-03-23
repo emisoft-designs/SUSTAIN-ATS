@@ -28,15 +28,14 @@
 #
 #   Stop and remove volumes:
 #     docker compose down -v
+version: "3.9"
 
 services:
 
-  # ── Redis ──────────────────────────────────────────────────────────────────
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    ports:
-      - "6379:6379"
+    command: redis-server --save "" --appendonly no
     volumes:
       - redis_data:/data
     healthcheck:
@@ -44,59 +43,32 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-    command: redis-server --appendonly yes
 
-  # ── nginx — reverse proxy + load balancer ──────────────────────────────────
-  # Single entry point on port 80; mirrors the K8s nginx ingress controller.
-  # Scale web replicas:  docker compose up --scale web=3
-  # nginx round-robins across all `web` containers automatically via Docker DNS.
-  nginx:
-    image: nginx:1.27-alpine
-    restart: unless-stopped
-    ports:
-      - "80:80"
-    volumes:
-      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
-      - staticfiles_data:/app/staticfiles:ro
-      - media_data:/app/media:ro
-    depends_on:
-      web:
-        condition: service_healthy
-
-  # ── Django / Daphne — ASGI web server ──────────────────────────────────────
-  # Lean image (Dockerfile) — no ML/PyTorch, ~400–600 MB.
-  # Not exposed externally — nginx is the only ingress point.
   web:
     build:
       context: .
-      dockerfile: Dockerfile        # lean image — no ML/PyTorch
+      dockerfile: Dockerfile
     command: web
     restart: unless-stopped
     env_file:
       - .env
     environment:
-      REDIS_URL: redis://redis:6379
-    volumes:
-      - logs_data:/app/logs
-      - media_data:/app/media
-      - staticfiles_data:/app/staticfiles
+      REDIS_URL: ${REDIS_URL}
     depends_on:
       redis:
         condition: service_healthy
+    ports:
+      - "8000:8000"   # only for local dev
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health/"]
       interval: 30s
       timeout: 10s
-      start_period: 180s
       retries: 3
 
-  # ── Celery Worker ──────────────────────────────────────────────────────────
-  # ML image (Dockerfile.worker) — includes sentence-transformers + PyTorch.
-  # Defaults to CPU variant. Override with docker-compose.gpu.yaml for CUDA.
   celery:
     build:
       context: .
-      dockerfile: Dockerfile.worker  # ML image — PyTorch CPU by default
+      dockerfile: Dockerfile.worker
       args:
         TORCH_VARIANT: cpu
     command: worker
@@ -104,37 +76,24 @@ services:
     env_file:
       - .env
     environment:
-      REDIS_URL: redis://redis:6379
-    volumes:
-      - logs_data:/app/logs
+      REDIS_URL: ${REDIS_URL}
     depends_on:
       redis:
         condition: service_healthy
-      web:
-        condition: service_started
 
-  # ── Celery Beat (periodic tasks) ───────────────────────────────────────────
-  # Lean image (Dockerfile) — beat only reads task schedules, no ML needed.
   celery-beat:
     build:
       context: .
-      dockerfile: Dockerfile        # lean image — no ML/PyTorch
+      dockerfile: Dockerfile
     command: beat
     restart: unless-stopped
     env_file:
       - .env
     environment:
-      REDIS_URL: redis://redis:6379
-    volumes:
-      - logs_data:/app/logs
+      REDIS_URL: ${REDIS_URL}
     depends_on:
       redis:
         condition: service_healthy
-      web:
-        condition: service_started
 
 volumes:
   redis_data:
-  media_data:
-  logs_data:
-  staticfiles_data:    # shared between web (collectstatic) and nginx (file serving)

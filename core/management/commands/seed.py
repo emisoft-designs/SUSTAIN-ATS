@@ -1,5 +1,5 @@
 """
-core/management/commands/seed.py
+server/core/management/commands/seed.py
 
 Seed the database with realistic STEM fake data for development and testing.
 

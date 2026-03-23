@@ -1,5 +1,5 @@
 """
-core/management/commands/wait_for_db.py
+server/core/management/commands/wait_for_db.py
 
 Polls the default database until the connection succeeds, then exits.
 Called by scripts/start.sh before migrate and server startup so every

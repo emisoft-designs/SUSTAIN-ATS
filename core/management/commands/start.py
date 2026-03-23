@@ -1,14 +1,22 @@
 """
-core/management/commands/start.py
+server/core/management/commands/start.py
 
 Single entry-point management command for Docker containers.
-Replaces scripts/start.sh — no shell script, no CRLF issues.
 
 Usage:
-    python manage.py start web     — wait_for_db → migrate → collectstatic → daphne (ASGI, production-like)
-    python manage.py start dev     — wait_for_db → migrate → daphne + watchmedo auto-reload (dev, WebSocket-capable)
-    python manage.py start worker  — wait_for_db → celery worker  (+ health endpoint on :8000)
-    python manage.py start beat    — wait_for_db → celery beat    (+ health endpoint on :8000)
+    python manage.py start web     — wait_for_db → migrate → collectstatic → daphne (ASGI)
+    python manage.py start dev     — wait_for_db → migrate → daphne + watchmedo auto-reload
+    python manage.py start worker  — preload_models → celery worker  (+ health endpoint :8000)
+    python manage.py start beat    — celery beat    (+ health endpoint :8000)
+
+Environment variables:
+    SKIP_STARTUP_COMMANDS=true
+        Skip migrate / collectstatic / create_superadmin in `web` mode.
+        Set this in Cloud Run production deployments — the CI pipeline runs
+        dedicated Cloud Run Jobs for these steps before the service starts,
+        so repeating them on every container startup only adds cold-start
+        latency and risks race conditions during rolling deployments.
+        Default: false (runs all steps — good for local Docker Compose dev).
 
 Why `dev` instead of `runserver`:
     Django's runserver is WSGI-only — WebSocket connections always return 404.
@@ -16,9 +24,9 @@ Why `dev` instead of `runserver`:
     giving the same DX as runserver with full WebSocket support.
 
 Worker/Beat health endpoint:
-    Cloud Run requires every service to listen on the configured port (default 8000).
-    For worker and beat modes a minimal HTTP health server is started in a daemon
-    thread before Celery is launched as a subprocess.  GET / → 200 OK {"status":"ok"}.
+    Cloud Run requires every service to respond on the configured port (default 8000).
+    A minimal HTTP health server is started in a daemon thread before Celery so
+    Cloud Run health checks succeed.  GET / → 200 OK  {"status":"ok"}.
 """
 import os
 import sys
@@ -27,9 +35,13 @@ import threading
 from http.server import HTTPServer, BaseHTTPRequestHandler
 
 from django.core.management import call_command
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import BaseCommand
 
 VALID_MODES = ('web', 'dev', 'worker', 'beat')
+
+def _skip_startup() -> bool:
+    """Return True when SKIP_STARTUP_COMMANDS=true is set in the environment."""
+    return os.getenv("SKIP_STARTUP_COMMANDS", "false").lower() in ("true", "1", "yes")
 
 
 class Command(BaseCommand):
@@ -54,9 +66,6 @@ class Command(BaseCommand):
 
         self.stdout.write(self.style.MIGRATE_HEADING(f"[start] mode={mode}"))
 
-        # Step 1 — wait for the database to be reachable
-        call_command('wait_for_db')
-
         if mode == 'web':
             self._start_web()
         elif mode == 'dev':
@@ -78,11 +87,26 @@ class Command(BaseCommand):
     # ── Private helpers ────────────────────────────────────────────────────
 
     def _start_web(self):
-        self.stdout.write("[start] Running safe migrations...")
-        Command.safe_migrate()
+        self.stdout.write("[start] Waiting for DB to be reachable...")
+        call_command('wait_for_db')
 
-        self.stdout.write("[start] Collecting static files...")
-        call_command('collectstatic', '--noinput', '--clear', verbosity=0)
+        if _skip_startup():
+            # Cloud Run production: CI already ran migrate / collectstatic / create_superadmin
+            # via dedicated Cloud Run Jobs before this service was deployed.  Running them
+            # again on every cold-start adds latency and risks race conditions during
+            # rolling deployments.  Set SKIP_STARTUP_COMMANDS=true in the deploy step.
+            self.stdout.write(
+                "[start] SKIP_STARTUP_COMMANDS=true — skipping migrate / collectstatic / create_superadmin."
+            )
+        else:
+            self.stdout.write("[start] Running safe migrations...")
+            Command.safe_migrate()
+
+            self.stdout.write("[start] Creating superadmin (if needed)...")
+            call_command('create_superadmin')
+
+            self.stdout.write("[start] Collecting static files...")
+            call_command('collectstatic', '--noinput', '--clear', verbosity=0)
 
         self.stdout.write("[start] Starting Daphne (ASGI)...")
         # os.execvp replaces the current process — Daphne becomes PID of this process
@@ -98,14 +122,17 @@ class Command(BaseCommand):
         """
         Development ASGI server: Daphne + watchmedo auto-reload.
 
-        Runs migrations (skips collectstatic for speed), then starts Daphne wrapped
-        in watchmedo so it restarts automatically when any .py file changes.
-        This replaces `runserver` in dev — same DX, full WebSocket support.
+        Waits for DB, runs migrations (skips collectstatic for speed), then starts
+        Daphne wrapped in watchmedo so it restarts automatically when any .py file
+        changes.  This replaces `runserver` in dev — same DX, full WebSocket support.
 
         Falls back to plain Daphne (no auto-reload) if watchmedo is not in PATH.
         To get auto-reload, rebuild the image:  docker compose build web
         """
         import shutil
+
+        self.stdout.write("[start] Waiting for DB to be reachable...")
+        call_command('wait_for_db')
 
         self.stdout.write("[start] Running safe migrations...")
         Command.safe_migrate()
@@ -146,6 +173,9 @@ class Command(BaseCommand):
             os.execvp('daphne', daphne_cmd)
 
     def _start_worker(self, concurrency: int):
+        self.stdout.write("[start] Preloading ML models...")
+        call_command('preload_models')  
+
         self.stdout.write(f"[start] Starting Celery worker (concurrency={concurrency})...")
         _start_health_server()
         proc = subprocess.run([
