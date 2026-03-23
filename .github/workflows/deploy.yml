@@ -50,6 +50,17 @@ jobs:
           docker push "$IMAGE:latest"
 
       # ── 6. Run database migrations ────────────────────────────────────────────
+      # IMPORTANT: uses DB_DIRECT_HOST / DB_DIRECT_PORT (Supabase direct, port 5432)
+      # NOT the pooler (DB_HOST / DB_PORT, port 6543 Transaction Mode).
+      #
+      # Why: Supabase's Transaction Mode pooler (port 6543) does not support Django
+      # migrations — DDL statements (CREATE TABLE / ALTER TABLE) inside transactions
+      # are incompatible with PgBouncer Transaction Mode, causing exit code 1.
+      # The direct connection bypasses PgBouncer entirely and supports full DDL.
+      #
+      # Required GitHub Secrets (add these if not already present):
+      #   DB_DIRECT_HOST  — direct Supabase host, e.g. db.<ref>.supabase.co
+      #   DB_DIRECT_PORT  — 5432
       - name: Run migrations
         run: |
           gcloud run jobs delete migrate-job-${{ github.run_number }} \
@@ -60,12 +71,11 @@ jobs:
             --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
             --set-env-vars "DEBUG=False" \
             --set-env-vars "^|^ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
-            --set-env-vars "ENGINE=django.db.backends.postgresql_psycopg2" \
             --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
             --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
             --set-env-vars "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" \
-            --set-env-vars "DB_HOST=${{ secrets.DB_HOST }}" \
-            --set-env-vars "DB_PORT=${{ secrets.DB_PORT }}" \
+            --set-env-vars "DB_HOST=${{ secrets.DB_DIRECT_HOST }}" \
+            --set-env-vars "DB_PORT=${{ secrets.DB_DIRECT_PORT }}" \
             --set-env-vars "TD_CONNECTION_URL=${{ secrets.TD_CONNECTION_URL }}" \
             --set-env-vars "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" \
             --set-env-vars "SUPABASE_KEY=${{ secrets.SUPABASE_KEY }}" \
@@ -83,6 +93,8 @@ jobs:
             --wait
 
       # ── 7. Collect static files ───────────────────────────────────────────────
+      # Uses direct DB connection — collectstatic loads Django settings which
+      # initialises the DB connection; direct connection is safer than the pooler.
       - name: Collect static files
         run: |
           gcloud run jobs delete collectstatic-job-${{ github.run_number }} \
@@ -96,8 +108,8 @@ jobs:
             --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
             --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
             --set-env-vars "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" \
-            --set-env-vars "DB_HOST=${{ secrets.DB_HOST }}" \
-            --set-env-vars "DB_PORT=${{ secrets.DB_PORT }}" \
+            --set-env-vars "DB_HOST=${{ secrets.DB_DIRECT_HOST }}" \
+            --set-env-vars "DB_PORT=${{ secrets.DB_DIRECT_PORT }}" \
             --set-env-vars "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" \
             --set-env-vars "SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}" \
             --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=${{ secrets.SUPABASE_SERVICE_ROLE_SECRET }}" \
@@ -111,6 +123,7 @@ jobs:
             --wait
 
       # ── 8. Create superadmin (idempotent) ─────────────────────────────────────
+      # Uses direct DB connection — same reason as the migration job above.
       - name: Create superadmin
         run: |
           gcloud run jobs delete superadmin-job-${{ github.run_number }} \
@@ -121,12 +134,11 @@ jobs:
             --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
             --set-env-vars "DEBUG=False" \
             --set-env-vars "^|^ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
-            --set-env-vars "ENGINE=django.db.backends.postgresql_psycopg2" \
             --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
             --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
             --set-env-vars "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" \
-            --set-env-vars "DB_HOST=${{ secrets.DB_HOST }}" \
-            --set-env-vars "DB_PORT=${{ secrets.DB_PORT }}" \
+            --set-env-vars "DB_HOST=${{ secrets.DB_DIRECT_HOST }}" \
+            --set-env-vars "DB_PORT=${{ secrets.DB_DIRECT_PORT }}" \
             --set-env-vars "TD_CONNECTION_URL=${{ secrets.TD_CONNECTION_URL }}" \
             --set-env-vars "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" \
             --set-env-vars "SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}" \
