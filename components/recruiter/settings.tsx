@@ -85,7 +85,7 @@ export default function RecruiterSettingsPage() {
   const [theme,          setLocalTheme]     = useState<'light' | 'dark' | 'system'>('system')
   const [language,       setLanguage]       = useState('en')
   const [timezone,       setTimezone]       = useState('UTC')
-  const [emailFrequency, setEmailFrequency] = useState<'immediately' | 'daily' | 'weekly' | 'never'>('immediately')
+  const [emailFrequency, setEmailFrequency] = useState<'immediately' | 'daily_digest' | 'weekly_digest' | 'never'>('immediately')
 
   const isLoading = notifsLoading || prefsLoading
 
@@ -356,8 +356,8 @@ export default function RecruiterSettingsPage() {
                       <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="immediately">Immediately</SelectItem>
-                        <SelectItem value="daily">Daily digest</SelectItem>
-                        <SelectItem value="weekly">Weekly digest</SelectItem>
+                        <SelectItem value="daily_digest">Daily digest</SelectItem>
+                        <SelectItem value="weekly_digest">Weekly digest</SelectItem>
                         <SelectItem value="never">Never</SelectItem>
                       </SelectContent>
                     </Select>
