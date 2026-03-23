@@ -6,7 +6,7 @@ on:
 
 env:
   PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
-  REGION: ${{ secrets.GCP_REGION }}
+  REGION: ${{ secrets.GCP_REGION }}           # e.g. europe-west1
   SERVICE: sustain-ats-server
   IMAGE: ${{ secrets.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/sustain-ats-server/sustain-ats-server
 
@@ -14,51 +14,6 @@ jobs:
   deploy:
     name: Build & Deploy
     runs-on: ubuntu-latest
-
-    # ── Secrets surfaced as env vars ──────────────────────────────────────────
-    # Referencing secrets via $V_KEY (not inline ${{ secrets.X }}) prevents bash
-    # from interpreting special chars like $( in secret values as subshells.
-    env:
-      V_DJANGO_SECRET_KEY: ${{ secrets.DJANGO_SECRET_KEY }}
-      V_ALLOWED_HOSTS: ${{ secrets.ALLOWED_HOSTS }}
-      V_CORS_ALLOWED_ORIGINS: ${{ secrets.CORS_ALLOWED_ORIGINS }}
-      V_DB_NAME: ${{ secrets.DB_NAME }}
-      V_DB_USER: ${{ secrets.DB_USER }}
-      V_DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-      V_DB_HOST: ${{ secrets.DB_HOST }}
-      V_DB_PORT: ${{ secrets.DB_PORT }}
-      V_TD_CONNECTION_URL: ${{ secrets.TD_CONNECTION_URL }}
-      V_POOL_CONNECTION_URL: ${{ secrets.POOL_CONNECTION_URL }}
-      V_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-      V_SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
-      V_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-      V_SUPABASE_SERVICE_ROLE_SECRET: ${{ secrets.SUPABASE_SERVICE_ROLE_SECRET }}
-      V_SUPABASE_JWT_PUBLIC_KEY: ${{ secrets.SUPABASE_JWT_PUBLIC_KEY }}
-      V_SUPABASE_BUCKET: ${{ secrets.SUPABASE_BUCKET }}
-      V_SUPABASE_DOCUMENTS_BUCKET: ${{ secrets.SUPABASE_DOCUMENTS_BUCKET }}
-      V_REDIS_URL: ${{ secrets.REDIS_URL }}
-      V_CELERY_BROKER_URL: ${{ secrets.CELERY_BROKER_URL }}
-      V_CELERY_RESULT_BACKEND: ${{ secrets.CELERY_RESULT_BACKEND }}
-      V_UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
-      V_UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
-      V_UPSTASH_BROKER_REST_URL: ${{ secrets.UPSTASH_BROKER_REST_URL }}
-      V_UPSTASH_BROKER_REST_TOKEN: ${{ secrets.UPSTASH_BROKER_REST_TOKEN }}
-      V_UPSTASH_BACKEND_REST_URL: ${{ secrets.UPSTASH_BACKEND_REST_URL }}
-      V_UPSTASH_BACKEND_REST_TOKEN: ${{ secrets.UPSTASH_BACKEND_REST_TOKEN }}
-      V_EMAIL_HOST_PASSWORD: ${{ secrets.EMAIL_HOST_PASSWORD }}
-      V_DEFAULT_FROM_EMAIL: ${{ secrets.DEFAULT_FROM_EMAIL }}
-      V_ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      V_OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      V_GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
-      V_GOOGLE_CSE_ID: ${{ secrets.GOOGLE_CSE_ID }}
-      V_OPENROUTER_API_KEY1: ${{ secrets.OPENROUTER_API_KEY1 }}
-      V_EMBEDDING_MODEL: ${{ secrets.EMBEDDING_MODEL }}
-      V_RERANKER_MODEL: ${{ secrets.RERANKER_MODEL }}
-      V_LLM_MODEL: ${{ secrets.LLM_MODEL }}
-      V_ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
-      V_ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
-      V_ADMIN_FIRSTNAME: ${{ secrets.ADMIN_FIRSTNAME }}
-      V_ADMIN_LASTNAME: ${{ secrets.ADMIN_LASTNAME }}
 
     steps:
       # ── 1. Checkout ──────────────────────────────────────────────────────────
@@ -95,23 +50,23 @@ jobs:
           gcloud run jobs create migrate-job-${{ github.run_number }} \
             --image "$IMAGE:${{ github.sha }}" \
             --region "$REGION" \
-            --set-env-vars "DJANGO_SECRET_KEY=$V_DJANGO_SECRET_KEY" \
+            --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
             --set-env-vars "DEBUG=False" \
-            --set-env-vars "^|^ALLOWED_HOSTS=$V_ALLOWED_HOSTS" \
+            --set-env-vars "^|^ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
             --set-env-vars "ENGINE=django.db.backends.postgresql_psycopg2" \
-            --set-env-vars "DB_NAME=$V_DB_NAME" \
-            --set-env-vars "DB_USER=$V_DB_USER" \
-            --set-env-vars "DB_PASSWORD=$V_DB_PASSWORD" \
-            --set-env-vars "DB_HOST=$V_DB_HOST" \
-            --set-env-vars "DB_PORT=$V_DB_PORT" \
-            --set-env-vars "TD_CONNECTION_URL=$V_TD_CONNECTION_URL" \
-            --set-env-vars "SUPABASE_URL=$V_SUPABASE_URL" \
-            --set-env-vars "SUPABASE_KEY=$V_SUPABASE_KEY" \
-            --set-env-vars "SUPABASE_ANON_KEY=$V_SUPABASE_ANON_KEY" \
-            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=$V_SUPABASE_SERVICE_ROLE_SECRET" \
-            --set-env-vars "REDIS_URL=$V_REDIS_URL" \
-            --set-env-vars "CELERY_BROKER_URL=$V_CELERY_BROKER_URL" \
-            --set-env-vars "CELERY_RESULT_BACKEND=$V_CELERY_RESULT_BACKEND" \
+            --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
+            --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
+            --set-env-vars "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" \
+            --set-env-vars "DB_HOST=${{ secrets.DB_HOST }}" \
+            --set-env-vars "DB_PORT=${{ secrets.DB_PORT }}" \
+            --set-env-vars "TD_CONNECTION_URL=${{ secrets.TD_CONNECTION_URL }}" \
+            --set-env-vars "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" \
+            --set-env-vars "SUPABASE_KEY=${{ secrets.SUPABASE_KEY }}" \
+            --set-env-vars "SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}" \
+            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=${{ secrets.SUPABASE_SERVICE_ROLE_SECRET }}" \
+            --set-env-vars "REDIS_URL=${{ secrets.REDIS_URL }}" \
+            --set-env-vars "CELERY_BROKER_URL=${{ secrets.CELERY_BROKER_URL }}" \
+            --set-env-vars "CELERY_RESULT_BACKEND=${{ secrets.CELERY_RESULT_BACKEND }}" \
             --command "python" \
             --args "manage.py,migrate,--noinput" \
             --max-retries 1 \
@@ -126,18 +81,18 @@ jobs:
           gcloud run jobs create collectstatic-job-${{ github.run_number }} \
             --image "$IMAGE:${{ github.sha }}" \
             --region "$REGION" \
-            --set-env-vars "DJANGO_SECRET_KEY=$V_DJANGO_SECRET_KEY" \
+            --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
             --set-env-vars "DEBUG=False" \
-            --set-env-vars "^|^ALLOWED_HOSTS=$V_ALLOWED_HOSTS" \
-            --set-env-vars "DB_NAME=$V_DB_NAME" \
-            --set-env-vars "DB_USER=$V_DB_USER" \
-            --set-env-vars "DB_PASSWORD=$V_DB_PASSWORD" \
-            --set-env-vars "DB_HOST=$V_DB_HOST" \
-            --set-env-vars "DB_PORT=$V_DB_PORT" \
-            --set-env-vars "SUPABASE_URL=$V_SUPABASE_URL" \
-            --set-env-vars "SUPABASE_ANON_KEY=$V_SUPABASE_ANON_KEY" \
-            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=$V_SUPABASE_SERVICE_ROLE_SECRET" \
-            --set-env-vars "REDIS_URL=$V_REDIS_URL" \
+            --set-env-vars "^|^ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
+            --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
+            --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
+            --set-env-vars "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" \
+            --set-env-vars "DB_HOST=${{ secrets.DB_HOST }}" \
+            --set-env-vars "DB_PORT=${{ secrets.DB_PORT }}" \
+            --set-env-vars "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" \
+            --set-env-vars "SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}" \
+            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=${{ secrets.SUPABASE_SERVICE_ROLE_SECRET }}" \
+            --set-env-vars "REDIS_URL=${{ secrets.REDIS_URL }}" \
             --command "python" \
             --args "manage.py,collectstatic,--noinput,--clear" \
             --max-retries 1 \
@@ -152,24 +107,24 @@ jobs:
           gcloud run jobs create superadmin-job-${{ github.run_number }} \
             --image "$IMAGE:${{ github.sha }}" \
             --region "$REGION" \
-            --set-env-vars "DJANGO_SECRET_KEY=$V_DJANGO_SECRET_KEY" \
+            --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
             --set-env-vars "DEBUG=False" \
-            --set-env-vars "^|^ALLOWED_HOSTS=$V_ALLOWED_HOSTS" \
+            --set-env-vars "^|^ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
             --set-env-vars "ENGINE=django.db.backends.postgresql_psycopg2" \
-            --set-env-vars "DB_NAME=$V_DB_NAME" \
-            --set-env-vars "DB_USER=$V_DB_USER" \
-            --set-env-vars "DB_PASSWORD=$V_DB_PASSWORD" \
-            --set-env-vars "DB_HOST=$V_DB_HOST" \
-            --set-env-vars "DB_PORT=$V_DB_PORT" \
-            --set-env-vars "TD_CONNECTION_URL=$V_TD_CONNECTION_URL" \
-            --set-env-vars "SUPABASE_URL=$V_SUPABASE_URL" \
-            --set-env-vars "SUPABASE_ANON_KEY=$V_SUPABASE_ANON_KEY" \
-            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=$V_SUPABASE_SERVICE_ROLE_SECRET" \
-            --set-env-vars "REDIS_URL=$V_REDIS_URL" \
-            --set-env-vars "ADMIN_EMAIL=$V_ADMIN_EMAIL" \
-            --set-env-vars "ADMIN_PASSWORD=$V_ADMIN_PASSWORD" \
-            --set-env-vars "ADMIN_FIRSTNAME=$V_ADMIN_FIRSTNAME" \
-            --set-env-vars "ADMIN_LASTNAME=$V_ADMIN_LASTNAME" \
+            --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
+            --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
+            --set-env-vars "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" \
+            --set-env-vars "DB_HOST=${{ secrets.DB_HOST }}" \
+            --set-env-vars "DB_PORT=${{ secrets.DB_PORT }}" \
+            --set-env-vars "TD_CONNECTION_URL=${{ secrets.TD_CONNECTION_URL }}" \
+            --set-env-vars "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" \
+            --set-env-vars "SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}" \
+            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=${{ secrets.SUPABASE_SERVICE_ROLE_SECRET }}" \
+            --set-env-vars "REDIS_URL=${{ secrets.REDIS_URL }}" \
+            --set-env-vars "ADMIN_EMAIL=${{ secrets.ADMIN_EMAIL }}" \
+            --set-env-vars "ADMIN_PASSWORD=${{ secrets.ADMIN_PASSWORD }}" \
+            --set-env-vars "ADMIN_FIRSTNAME=${{ secrets.ADMIN_FIRSTNAME }}" \
+            --set-env-vars "ADMIN_LASTNAME=${{ secrets.ADMIN_LASTNAME }}" \
             --command "python" \
             --args "manage.py,create_superadmin" \
             --max-retries 1 \
@@ -178,7 +133,7 @@ jobs:
             --region "$REGION" \
             --wait
 
-      # ── 9. Deploy web service to Cloud Run ────────────────────────────────────
+      # ── 9. Deploy service to Cloud Run ────────────────────────────────────────
       - name: Deploy to Cloud Run
         run: |
           gcloud run deploy "$SERVICE" \
@@ -193,48 +148,48 @@ jobs:
             --cpu 1 \
             --timeout 300 \
             --concurrency 80 \
-            --set-env-vars "DJANGO_SECRET_KEY=$V_DJANGO_SECRET_KEY" \
+            --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
             --set-env-vars "DEBUG=False" \
-            --set-env-vars "^|^ALLOWED_HOSTS=$V_ALLOWED_HOSTS" \
-            --set-env-vars "^|^CORS_ALLOWED_ORIGINS=$V_CORS_ALLOWED_ORIGINS" \
+            --set-env-vars "^|^ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
+            --set-env-vars "^|^CORS_ALLOWED_ORIGINS=${{ secrets.CORS_ALLOWED_ORIGINS }}" \
             --set-env-vars "ENGINE=django.db.backends.postgresql_psycopg2" \
-            --set-env-vars "DB_NAME=$V_DB_NAME" \
-            --set-env-vars "DB_USER=$V_DB_USER" \
-            --set-env-vars "DB_PASSWORD=$V_DB_PASSWORD" \
-            --set-env-vars "DB_HOST=$V_DB_HOST" \
-            --set-env-vars "DB_PORT=$V_DB_PORT" \
-            --set-env-vars "TD_CONNECTION_URL=$V_TD_CONNECTION_URL" \
-            --set-env-vars "POOL_CONNECTION_URL=$V_POOL_CONNECTION_URL" \
-            --set-env-vars "SUPABASE_URL=$V_SUPABASE_URL" \
-            --set-env-vars "SUPABASE_KEY=$V_SUPABASE_KEY" \
-            --set-env-vars "SUPABASE_ANON_KEY=$V_SUPABASE_ANON_KEY" \
-            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=$V_SUPABASE_SERVICE_ROLE_SECRET" \
-            --set-env-vars "SUPABASE_JWT_PUBLIC_KEY=$V_SUPABASE_JWT_PUBLIC_KEY" \
-            --set-env-vars "SUPABASE_BUCKET=$V_SUPABASE_BUCKET" \
-            --set-env-vars "SUPABASE_DOCUMENTS_BUCKET=$V_SUPABASE_DOCUMENTS_BUCKET" \
-            --set-env-vars "REDIS_URL=$V_REDIS_URL" \
-            --set-env-vars "CELERY_BROKER_URL=$V_CELERY_BROKER_URL" \
-            --set-env-vars "CELERY_RESULT_BACKEND=$V_CELERY_RESULT_BACKEND" \
-            --set-env-vars "UPSTASH_REDIS_REST_URL=$V_UPSTASH_REDIS_REST_URL" \
-            --set-env-vars "UPSTASH_REDIS_REST_TOKEN=$V_UPSTASH_REDIS_REST_TOKEN" \
-            --set-env-vars "UPSTASH_BROKER_REST_URL=$V_UPSTASH_BROKER_REST_URL" \
-            --set-env-vars "UPSTASH_BROKER_REST_TOKEN=$V_UPSTASH_BROKER_REST_TOKEN" \
-            --set-env-vars "UPSTASH_BACKEND_REST_URL=$V_UPSTASH_BACKEND_REST_URL" \
-            --set-env-vars "UPSTASH_BACKEND_REST_TOKEN=$V_UPSTASH_BACKEND_REST_TOKEN" \
-            --set-env-vars "EMAIL_HOST_PASSWORD=$V_EMAIL_HOST_PASSWORD" \
-            --set-env-vars "DEFAULT_FROM_EMAIL=$V_DEFAULT_FROM_EMAIL" \
-            --set-env-vars "ANTHROPIC_API_KEY=$V_ANTHROPIC_API_KEY" \
-            --set-env-vars "OPENAI_API_KEY=$V_OPENAI_API_KEY" \
-            --set-env-vars "GOOGLE_API_KEY=$V_GOOGLE_API_KEY" \
-            --set-env-vars "GOOGLE_CSE_ID=$V_GOOGLE_CSE_ID" \
-            --set-env-vars "OPENROUTER_API_KEY1=$V_OPENROUTER_API_KEY1" \
-            --set-env-vars "EMBEDDING_MODEL=$V_EMBEDDING_MODEL" \
-            --set-env-vars "RERANKER_MODEL=$V_RERANKER_MODEL" \
-            --set-env-vars "LLM_MODEL=$V_LLM_MODEL" \
-            --set-env-vars "ADMIN_EMAIL=$V_ADMIN_EMAIL" \
-            --set-env-vars "ADMIN_PASSWORD=$V_ADMIN_PASSWORD" \
-            --set-env-vars "ADMIN_FIRSTNAME=$V_ADMIN_FIRSTNAME" \
-            --set-env-vars "ADMIN_LASTNAME=$V_ADMIN_LASTNAME"
+            --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
+            --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
+            --set-env-vars "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" \
+            --set-env-vars "DB_HOST=${{ secrets.DB_HOST }}" \
+            --set-env-vars "DB_PORT=${{ secrets.DB_PORT }}" \
+            --set-env-vars "TD_CONNECTION_URL=${{ secrets.TD_CONNECTION_URL }}" \
+            --set-env-vars "POOL_CONNECTION_URL=${{ secrets.POOL_CONNECTION_URL }}" \
+            --set-env-vars "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" \
+            --set-env-vars "SUPABASE_KEY=${{ secrets.SUPABASE_KEY }}" \
+            --set-env-vars "SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}" \
+            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=${{ secrets.SUPABASE_SERVICE_ROLE_SECRET }}" \
+            --set-env-vars "SUPABASE_JWT_PUBLIC_KEY=${{ secrets.SUPABASE_JWT_PUBLIC_KEY }}" \
+            --set-env-vars "SUPABASE_BUCKET=${{ secrets.SUPABASE_BUCKET }}" \
+            --set-env-vars "SUPABASE_DOCUMENTS_BUCKET=${{ secrets.SUPABASE_DOCUMENTS_BUCKET }}" \
+            --set-env-vars "REDIS_URL=${{ secrets.REDIS_URL }}" \
+            --set-env-vars "CELERY_BROKER_URL=${{ secrets.CELERY_BROKER_URL }}" \
+            --set-env-vars "CELERY_RESULT_BACKEND=${{ secrets.CELERY_RESULT_BACKEND }}" \
+            --set-env-vars "UPSTASH_REDIS_REST_URL=${{ secrets.UPSTASH_REDIS_REST_URL }}" \
+            --set-env-vars "UPSTASH_REDIS_REST_TOKEN=${{ secrets.UPSTASH_REDIS_REST_TOKEN }}" \
+            --set-env-vars "UPSTASH_BROKER_REST_URL=${{ secrets.UPSTASH_BROKER_REST_URL }}" \
+            --set-env-vars "UPSTASH_BROKER_REST_TOKEN=${{ secrets.UPSTASH_BROKER_REST_TOKEN }}" \
+            --set-env-vars "UPSTASH_BACKEND_REST_URL=${{ secrets.UPSTASH_BACKEND_REST_URL }}" \
+            --set-env-vars "UPSTASH_BACKEND_REST_TOKEN=${{ secrets.UPSTASH_BACKEND_REST_TOKEN }}" \
+            --set-env-vars "EMAIL_HOST_PASSWORD=${{ secrets.EMAIL_HOST_PASSWORD }}" \
+            --set-env-vars "DEFAULT_FROM_EMAIL=${{ secrets.DEFAULT_FROM_EMAIL }}" \
+            --set-env-vars "ANTHROPIC_API_KEY=${{ secrets.ANTHROPIC_API_KEY }}" \
+            --set-env-vars "OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}" \
+            --set-env-vars "GOOGLE_API_KEY=${{ secrets.GOOGLE_API_KEY }}" \
+            --set-env-vars "GOOGLE_CSE_ID=${{ secrets.GOOGLE_CSE_ID }}" \
+            --set-env-vars "OPENROUTER_API_KEY1=${{ secrets.OPENROUTER_API_KEY1 }}" \
+            --set-env-vars "EMBEDDING_MODEL=${{ secrets.EMBEDDING_MODEL }}" \
+            --set-env-vars "RERANKER_MODEL=${{ secrets.RERANKER_MODEL }}" \
+            --set-env-vars "LLM_MODEL=${{ secrets.LLM_MODEL }}" \
+            --set-env-vars "ADMIN_EMAIL=${{ secrets.ADMIN_EMAIL }}" \
+            --set-env-vars "ADMIN_PASSWORD=${{ secrets.ADMIN_PASSWORD }}" \
+            --set-env-vars "ADMIN_FIRSTNAME=${{ secrets.ADMIN_FIRSTNAME }}" \
+            --set-env-vars "ADMIN_LASTNAME=${{ secrets.ADMIN_LASTNAME }}"
 
       # ── 10. Deploy Celery worker ──────────────────────────────────────────────
       - name: Deploy Celery worker
@@ -252,40 +207,40 @@ jobs:
             --cpu 1 \
             --timeout 3600 \
             --concurrency 1 \
-            --set-env-vars "DJANGO_SECRET_KEY=$V_DJANGO_SECRET_KEY" \
+            --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
             --set-env-vars "DEBUG=False" \
-            --set-env-vars "^|^ALLOWED_HOSTS=$V_ALLOWED_HOSTS" \
+            --set-env-vars "^|^ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
             --set-env-vars "ENGINE=django.db.backends.postgresql_psycopg2" \
-            --set-env-vars "DB_NAME=$V_DB_NAME" \
-            --set-env-vars "DB_USER=$V_DB_USER" \
-            --set-env-vars "DB_PASSWORD=$V_DB_PASSWORD" \
-            --set-env-vars "DB_HOST=$V_DB_HOST" \
-            --set-env-vars "DB_PORT=$V_DB_PORT" \
-            --set-env-vars "TD_CONNECTION_URL=$V_TD_CONNECTION_URL" \
-            --set-env-vars "SUPABASE_URL=$V_SUPABASE_URL" \
-            --set-env-vars "SUPABASE_KEY=$V_SUPABASE_KEY" \
-            --set-env-vars "SUPABASE_ANON_KEY=$V_SUPABASE_ANON_KEY" \
-            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=$V_SUPABASE_SERVICE_ROLE_SECRET" \
-            --set-env-vars "SUPABASE_JWT_PUBLIC_KEY=$V_SUPABASE_JWT_PUBLIC_KEY" \
-            --set-env-vars "SUPABASE_BUCKET=$V_SUPABASE_BUCKET" \
-            --set-env-vars "SUPABASE_DOCUMENTS_BUCKET=$V_SUPABASE_DOCUMENTS_BUCKET" \
-            --set-env-vars "REDIS_URL=$V_REDIS_URL" \
-            --set-env-vars "CELERY_BROKER_URL=$V_CELERY_BROKER_URL" \
-            --set-env-vars "CELERY_RESULT_BACKEND=$V_CELERY_RESULT_BACKEND" \
-            --set-env-vars "UPSTASH_REDIS_REST_URL=$V_UPSTASH_REDIS_REST_URL" \
-            --set-env-vars "UPSTASH_REDIS_REST_TOKEN=$V_UPSTASH_REDIS_REST_TOKEN" \
-            --set-env-vars "UPSTASH_BROKER_REST_URL=$V_UPSTASH_BROKER_REST_URL" \
-            --set-env-vars "UPSTASH_BROKER_REST_TOKEN=$V_UPSTASH_BROKER_REST_TOKEN" \
-            --set-env-vars "UPSTASH_BACKEND_REST_URL=$V_UPSTASH_BACKEND_REST_URL" \
-            --set-env-vars "UPSTASH_BACKEND_REST_TOKEN=$V_UPSTASH_BACKEND_REST_TOKEN" \
-            --set-env-vars "ANTHROPIC_API_KEY=$V_ANTHROPIC_API_KEY" \
-            --set-env-vars "OPENAI_API_KEY=$V_OPENAI_API_KEY" \
-            --set-env-vars "GOOGLE_API_KEY=$V_GOOGLE_API_KEY" \
-            --set-env-vars "GOOGLE_CSE_ID=$V_GOOGLE_CSE_ID" \
-            --set-env-vars "OPENROUTER_API_KEY1=$V_OPENROUTER_API_KEY1" \
-            --set-env-vars "EMBEDDING_MODEL=$V_EMBEDDING_MODEL" \
-            --set-env-vars "RERANKER_MODEL=$V_RERANKER_MODEL" \
-            --set-env-vars "LLM_MODEL=$V_LLM_MODEL"
+            --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
+            --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
+            --set-env-vars "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" \
+            --set-env-vars "DB_HOST=${{ secrets.DB_HOST }}" \
+            --set-env-vars "DB_PORT=${{ secrets.DB_PORT }}" \
+            --set-env-vars "TD_CONNECTION_URL=${{ secrets.TD_CONNECTION_URL }}" \
+            --set-env-vars "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" \
+            --set-env-vars "SUPABASE_KEY=${{ secrets.SUPABASE_KEY }}" \
+            --set-env-vars "SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}" \
+            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=${{ secrets.SUPABASE_SERVICE_ROLE_SECRET }}" \
+            --set-env-vars "SUPABASE_JWT_PUBLIC_KEY=${{ secrets.SUPABASE_JWT_PUBLIC_KEY }}" \
+            --set-env-vars "SUPABASE_BUCKET=${{ secrets.SUPABASE_BUCKET }}" \
+            --set-env-vars "SUPABASE_DOCUMENTS_BUCKET=${{ secrets.SUPABASE_DOCUMENTS_BUCKET }}" \
+            --set-env-vars "REDIS_URL=${{ secrets.REDIS_URL }}" \
+            --set-env-vars "CELERY_BROKER_URL=${{ secrets.CELERY_BROKER_URL }}" \
+            --set-env-vars "CELERY_RESULT_BACKEND=${{ secrets.CELERY_RESULT_BACKEND }}" \
+            --set-env-vars "UPSTASH_REDIS_REST_URL=${{ secrets.UPSTASH_REDIS_REST_URL }}" \
+            --set-env-vars "UPSTASH_REDIS_REST_TOKEN=${{ secrets.UPSTASH_REDIS_REST_TOKEN }}" \
+            --set-env-vars "UPSTASH_BROKER_REST_URL=${{ secrets.UPSTASH_BROKER_REST_URL }}" \
+            --set-env-vars "UPSTASH_BROKER_REST_TOKEN=${{ secrets.UPSTASH_BROKER_REST_TOKEN }}" \
+            --set-env-vars "UPSTASH_BACKEND_REST_URL=${{ secrets.UPSTASH_BACKEND_REST_URL }}" \
+            --set-env-vars "UPSTASH_BACKEND_REST_TOKEN=${{ secrets.UPSTASH_BACKEND_REST_TOKEN }}" \
+            --set-env-vars "ANTHROPIC_API_KEY=${{ secrets.ANTHROPIC_API_KEY }}" \
+            --set-env-vars "OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}" \
+            --set-env-vars "GOOGLE_API_KEY=${{ secrets.GOOGLE_API_KEY }}" \
+            --set-env-vars "GOOGLE_CSE_ID=${{ secrets.GOOGLE_CSE_ID }}" \
+            --set-env-vars "OPENROUTER_API_KEY1=${{ secrets.OPENROUTER_API_KEY1 }}" \
+            --set-env-vars "EMBEDDING_MODEL=${{ secrets.EMBEDDING_MODEL }}" \
+            --set-env-vars "RERANKER_MODEL=${{ secrets.RERANKER_MODEL }}" \
+            --set-env-vars "LLM_MODEL=${{ secrets.LLM_MODEL }}"
 
       # ── 11. Deploy Celery Beat scheduler ─────────────────────────────────────
       - name: Deploy Celery Beat scheduler
@@ -303,24 +258,24 @@ jobs:
             --cpu 1 \
             --timeout 3600 \
             --concurrency 1 \
-            --set-env-vars "DJANGO_SECRET_KEY=$V_DJANGO_SECRET_KEY" \
+            --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
             --set-env-vars "DEBUG=False" \
-            --set-env-vars "^|^ALLOWED_HOSTS=$V_ALLOWED_HOSTS" \
+            --set-env-vars "^|^ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
             --set-env-vars "ENGINE=django.db.backends.postgresql_psycopg2" \
-            --set-env-vars "DB_NAME=$V_DB_NAME" \
-            --set-env-vars "DB_USER=$V_DB_USER" \
-            --set-env-vars "DB_PASSWORD=$V_DB_PASSWORD" \
-            --set-env-vars "DB_HOST=$V_DB_HOST" \
-            --set-env-vars "DB_PORT=$V_DB_PORT" \
-            --set-env-vars "TD_CONNECTION_URL=$V_TD_CONNECTION_URL" \
-            --set-env-vars "SUPABASE_URL=$V_SUPABASE_URL" \
-            --set-env-vars "SUPABASE_ANON_KEY=$V_SUPABASE_ANON_KEY" \
-            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=$V_SUPABASE_SERVICE_ROLE_SECRET" \
-            --set-env-vars "REDIS_URL=$V_REDIS_URL" \
-            --set-env-vars "CELERY_BROKER_URL=$V_CELERY_BROKER_URL" \
-            --set-env-vars "CELERY_RESULT_BACKEND=$V_CELERY_RESULT_BACKEND" \
-            --set-env-vars "UPSTASH_BROKER_REST_URL=$V_UPSTASH_BROKER_REST_URL" \
-            --set-env-vars "UPSTASH_BROKER_REST_TOKEN=$V_UPSTASH_BROKER_REST_TOKEN"
+            --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
+            --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
+            --set-env-vars "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" \
+            --set-env-vars "DB_HOST=${{ secrets.DB_HOST }}" \
+            --set-env-vars "DB_PORT=${{ secrets.DB_PORT }}" \
+            --set-env-vars "TD_CONNECTION_URL=${{ secrets.TD_CONNECTION_URL }}" \
+            --set-env-vars "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" \
+            --set-env-vars "SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}" \
+            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=${{ secrets.SUPABASE_SERVICE_ROLE_SECRET }}" \
+            --set-env-vars "REDIS_URL=${{ secrets.REDIS_URL }}" \
+            --set-env-vars "CELERY_BROKER_URL=${{ secrets.CELERY_BROKER_URL }}" \
+            --set-env-vars "CELERY_RESULT_BACKEND=${{ secrets.CELERY_RESULT_BACKEND }}" \
+            --set-env-vars "UPSTASH_BROKER_REST_URL=${{ secrets.UPSTASH_BROKER_REST_URL }}" \
+            --set-env-vars "UPSTASH_BROKER_REST_TOKEN=${{ secrets.UPSTASH_BROKER_REST_TOKEN }}"
 
       # ── 12. Output service URLs ───────────────────────────────────────────────
       - name: Get service URLs

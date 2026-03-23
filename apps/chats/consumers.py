@@ -57,16 +57,31 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     @database_sync_to_async
     def _authenticate(self):
+        """
+        Resolve the authenticated user from the WebSocket handshake.
+
+        Token resolution order:
+          1. ?token= query parameter  — kept for backwards-compat with API clients
+          2. access_token httpOnly cookie — browser path (preferred, no JS exposure)
+        """
         try:
             from urllib.parse import parse_qs
-            query_string = self.scope.get('query_string', b'').decode()
-            params = parse_qs(query_string)
-            token = (params.get('token') or [''])[0]
-            if not token:
-                return None
             from apps.users.authentication import SupabaseJWTAuthentication
             from rest_framework.request import Request
             from django.http import HttpRequest
+
+            # 1. Query-param token (Postman / mobile / legacy)
+            query_string = self.scope.get('query_string', b'').decode()
+            params = parse_qs(query_string)
+            token = (params.get('token') or [''])[0]
+
+            # 2. httpOnly cookie (browser — no localStorage, no URL exposure)
+            if not token:
+                token = self.scope.get('cookies', {}).get('access_token', '')
+
+            if not token:
+                return None
+
             fake_request = HttpRequest()
             fake_request.META['HTTP_AUTHORIZATION'] = f'Bearer {token}'
             auth = SupabaseJWTAuthentication()

@@ -650,3 +650,5 @@ $ docker compose exec web python manage.py seed
 $ docker compose exec web python manage.py makemigrations
 
 docker compose --env-file .env up -d --force-recreate
+
+<!-- Good, now I want you to review each of the apps in the server/apps folder starting with the user app then taking it one by, one. Optimize the codes in this apps for production, best performance, speed, and computationals savings with good security. Let us start with the users app. I would prompt you on the next app. -->
