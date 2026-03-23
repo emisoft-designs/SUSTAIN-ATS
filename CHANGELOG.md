@@ -6,6 +6,45 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.1.0] — 2026-03-23
+
+### CI/CD & Infrastructure
+
+#### Added
+- `.github/workflows/deploy.yml` — full GitHub Actions pipeline for Google Cloud Run.
+  Triggers on push to `main`. Steps in order:
+  1. Checkout
+  2. Authenticate to GCP (`GCP_SA_KEY` service-account secret)
+  3. Setup Cloud SDK
+  4. Configure Docker with `gcloud` credential helper
+  5. Build Docker image from `./server` and push to `gcr.io/<PROJECT_ID>/sustain-ats-server`
+     with both `:latest` and `:<git-sha>` tags
+  6. Run database migrations via a Cloud Run Job (`manage.py migrate --noinput`)
+  7. Collect static files via a Cloud Run Job (`manage.py collectstatic --noinput --clear`)
+  8. Create superadmin via a Cloud Run Job (`manage.py create_superadmin`) — idempotent
+  9. Deploy the Cloud Run service with all environment variables injected as secrets
+  10. Print the deployed service URL
+- `core/management/commands/create_superadmin.py` — idempotent management command that
+  creates the first superadmin from `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_FIRSTNAME`,
+  `ADMIN_LASTNAME` environment variables. Uses `UserManager.create_superuser()` (sets
+  `is_staff=True`, `is_superuser=True`, `role=SUPER_ADMIN`, usable Django-admin password).
+  Safe to re-run — skips silently if the email already exists.
+
+#### Changed
+- `config/settings.py` — Redis configuration updated from Docker-internal
+  `redis://redis:6379` to three separate Upstash TLS instances (`rediss://`):
+  - `REDIS_URL` — cache (`django_redis`) and Django Channels layer
+  - `CELERY_BROKER_URL` — dedicated Celery task queue instance
+  - `CELERY_RESULT_BACKEND` — dedicated Celery result storage instance
+- `config/settings.py` — Added Upstash REST API settings per database:
+  `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` (cache/channels),
+  `UPSTASH_BROKER_REST_URL`, `UPSTASH_BROKER_REST_TOKEN` (broker),
+  `UPSTASH_BACKEND_REST_URL`, `UPSTASH_BACKEND_REST_TOKEN` (result backend).
+- `config/settings.py` — Removed unused `import dj_database_url` (the
+  `dj_database_url`-based DATABASES config is commented out; import was dead code).
+
+---
+
 ## [2.0.0] — 2026-03-22
 
 ### Docker & Infrastructure
