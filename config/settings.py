@@ -41,8 +41,7 @@ Remove: rest_framework_simplejwt from INSTALLED_APPS and THIRD_PARTY_APPS.
 """
 
 import os
-import dj_database_url
-from pathlib import Path 
+from pathlib import Path
 from dotenv import load_dotenv
 from config.celery_beat_schedule import BEAT_SCHEDULE
 
@@ -225,9 +224,13 @@ VAPID_CLAIMS = {
 # Get these from: Supabase Dashboard → Project Settings → API
 
 SUPABASE_URL = os.getenv("SUPABASE_URL")                  # https://xxxx.supabase.co
+SUPABASE_KEY = os.getenv("SUPABASE_KEY")
+SUPABASE_SECRET = os.getenv("SUPABASE_SECRET")
+
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY")        # public anon key (safe to expose)
-SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")  # secret! never expose
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_SECRET")  # secret! never expose
 SUPABASE_BUCKET = os.getenv('SUPABASE_BUCKET')
+
 # Bucket for candidate CV uploads and document storage.
 # Must match the bucket name created in the Supabase dashboard.
 # Used by server/apps/candidates/services.py → CandidateDocumentService._bucket()
@@ -235,7 +238,7 @@ SUPABASE_DOCUMENTS_BUCKET = os.getenv('SUPABASE_DOCUMENTS_BUCKET', 'candidate-do
 # JWT secret — from: Project Settings → API → JWT Settings → JWT Secret
 # This is the shared secret used to verify Supabase-issued JWTs with PyJWT (HS256).
 # NOTE: Supabase tokens use aud="authenticated" — we pass this during verification.
-SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET")
+SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_PUBLIC_KEY")
 
 # ---------------------------------------------------------------------------
 # Frontend / Password Reset
@@ -290,9 +293,19 @@ REST_FRAMEWORK = {
 }
 
 # ---------------------------------------------------------------------------
-# Redis — single source of truth for all Redis-backed services
-# Set REDIS_URL=redis://redis:6379 in Docker; leave unset locally (falls back to localhost).
+# Redis — Upstash (TLS, rediss://) in production; localhost fallback for dev
 # ---------------------------------------------------------------------------
+# Upstash REST API credentials per database
+UPSTASH_REDIS_REST_URL    = os.getenv("UPSTASH_REDIS_REST_URL", "")    # cache + channels
+UPSTASH_REDIS_REST_TOKEN  = os.getenv("UPSTASH_REDIS_REST_TOKEN", "")
+UPSTASH_BROKER_REST_URL   = os.getenv("UPSTASH_BROKER_REST_URL", "")   # celery broker
+UPSTASH_BROKER_REST_TOKEN = os.getenv("UPSTASH_BROKER_REST_TOKEN", "")
+UPSTASH_BACKEND_REST_URL  = os.getenv("UPSTASH_BACKEND_REST_URL", "")  # celery result backend
+UPSTASH_BACKEND_REST_TOKEN= os.getenv("UPSTASH_BACKEND_REST_TOKEN", "")
+
+# TCP base URL — used to derive Celery, cache, and channel-layer URLs.
+# Upstash does not support multiple databases; db suffixes (/0, /1 …) are
+# accepted by the URL parser but all resolve to the single Upstash database.
 _REDIS_BASE = os.getenv("REDIS_URL", "redis://localhost:6379")
 
 # ---------------------------------------------------------------------------
@@ -341,13 +354,12 @@ CHANNEL_LAYERS = {
 # ── Cookie-based auth settings ────────────────────────────────────────────────
 # These control the httpOnly cookies set by LoginView / RegisterView.
 
-# True in production (requires HTTPS), False in local dev (allows HTTP)
-COOKIE_SECURE   = not DEBUG
-
-# "Lax"    — safe default: cookies sent on same-site + top-level cross-site nav
-# "Strict" — most secure: cookies only sent on same-site requests
-# "None"   — required if your frontend is on a different domain (must also set COOKIE_SECURE=True)
-COOKIE_SAMESITE = "Lax"
+# SameSite=None is required when the frontend is on a different domain/origin.
+# SameSite=None MUST be paired with Secure=True — browsers reject it otherwise.
+# In local dev use a reverse-proxy (e.g. Caddy) that serves both on HTTPS,
+# or set COOKIE_SAMESITE=Lax in your local .env if both run on localhost.
+COOKIE_SECURE   = True          # Required by SameSite=None; always use HTTPS
+COOKIE_SAMESITE = "None"        # Cross-origin frontend ↔ backend cookie delivery
 
 # None   = cookie scoped to current domain only  (e.g. api.yourdomain.com)
 # ".yourdomain.com" = shared across all subdomains (api + app + www)
@@ -388,6 +400,13 @@ CORS_ALLOW_CREDENTIALS = True   # already set in your settings — confirm it's 
 # ]
 cors_env = os.getenv("CORS_ALLOWED_ORIGINS", "")
 CORS_ALLOWED_ORIGINS = [origin.strip() for origin in cors_env.split(",") if origin.strip()]
+
+# ── Django session & CSRF cookies — must match JWT cookie settings ─────────────
+# SameSite=None + Secure=True required for cross-origin requests with credentials.
+SESSION_COOKIE_SAMESITE = "None"
+SESSION_COOKIE_SECURE   = True
+CSRF_COOKIE_SAMESITE    = "None"
+CSRF_COOKIE_SECURE      = True
 
 
 # ---------------------------------------------------------------------------

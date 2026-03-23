@@ -1,0 +1,174 @@
+name: Deploy to Google Cloud Run
+
+on:
+  push:
+    branches: [main]
+
+env:
+  PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+  REGION: ${{ secrets.GCP_REGION }}           # e.g. europe-west1
+  SERVICE: sustain-ats-server
+  IMAGE: gcr.io/${{ secrets.GCP_PROJECT_ID }}/sustain-ats-server
+
+jobs:
+  deploy:
+    name: Build & Deploy
+    runs-on: ubuntu-latest
+
+    steps:
+      # ── 1. Checkout ──────────────────────────────────────────────────────────
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # ── 2. Authenticate to Google Cloud ──────────────────────────────────────
+      - name: Authenticate to GCP
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      # ── 3. Set up Cloud SDK ───────────────────────────────────────────────────
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      # ── 4. Configure Docker to use gcloud credential helper ───────────────────
+      - name: Configure Docker
+        run: gcloud auth configure-docker --quiet
+
+      # ── 5. Build & push image ─────────────────────────────────────────────────
+      - name: Build and push Docker image
+        run: |
+          docker build \
+            --tag "$IMAGE:${{ github.sha }}" \
+            --tag "$IMAGE:latest" \
+            ./server
+          docker push "$IMAGE:${{ github.sha }}"
+          docker push "$IMAGE:latest"
+
+      # ── 6. Run database migrations ────────────────────────────────────────────
+      - name: Run migrations
+        run: |
+          gcloud run jobs create migrate-job-${{ github.run_number }} \
+            --image "$IMAGE:${{ github.sha }}" \
+            --region "$REGION" \
+            --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
+            --set-env-vars "DEBUG=False" \
+            --set-env-vars "ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
+            --set-env-vars "ENGINE=django.db.backends.postgresql_psycopg2" \
+            --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
+            --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
+            --set-env-vars "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" \
+            --set-env-vars "DB_HOST=${{ secrets.DB_HOST }}" \
+            --set-env-vars "DB_PORT=${{ secrets.DB_PORT }}" \
+            --set-env-vars "TD_CONNECTION_URL=${{ secrets.TD_CONNECTION_URL }}" \
+            --set-env-vars "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" \
+            --set-env-vars "SUPABASE_KEY=${{ secrets.SUPABASE_KEY }}" \
+            --set-env-vars "SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}" \
+            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=${{ secrets.SUPABASE_SERVICE_ROLE_SECRET }}" \
+            --set-env-vars "REDIS_URL=${{ secrets.REDIS_URL }}" \
+            --set-env-vars "CELERY_BROKER_URL=${{ secrets.CELERY_BROKER_URL }}" \
+            --set-env-vars "CELERY_RESULT_BACKEND=${{ secrets.CELERY_RESULT_BACKEND }}" \
+            --command "python" \
+            --args "manage.py,migrate,--noinput" \
+            --max-retries 1 \
+            --task-timeout 300
+          gcloud run jobs execute migrate-job-${{ github.run_number }} \
+            --region "$REGION" \
+            --wait
+
+      # ── 7. Create superadmin (idempotent) ─────────────────────────────────────
+      - name: Create superadmin
+        run: |
+          gcloud run jobs create superadmin-job-${{ github.run_number }} \
+            --image "$IMAGE:${{ github.sha }}" \
+            --region "$REGION" \
+            --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
+            --set-env-vars "DEBUG=False" \
+            --set-env-vars "ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
+            --set-env-vars "ENGINE=django.db.backends.postgresql_psycopg2" \
+            --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
+            --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
+            --set-env-vars "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" \
+            --set-env-vars "DB_HOST=${{ secrets.DB_HOST }}" \
+            --set-env-vars "DB_PORT=${{ secrets.DB_PORT }}" \
+            --set-env-vars "TD_CONNECTION_URL=${{ secrets.TD_CONNECTION_URL }}" \
+            --set-env-vars "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" \
+            --set-env-vars "SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}" \
+            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=${{ secrets.SUPABASE_SERVICE_ROLE_SECRET }}" \
+            --set-env-vars "REDIS_URL=${{ secrets.REDIS_URL }}" \
+            --set-env-vars "ADMIN_EMAIL=${{ secrets.ADMIN_EMAIL }}" \
+            --set-env-vars "ADMIN_PASSWORD=${{ secrets.ADMIN_PASSWORD }}" \
+            --set-env-vars "ADMIN_FIRSTNAME=${{ secrets.ADMIN_FIRSTNAME }}" \
+            --set-env-vars "ADMIN_LASTNAME=${{ secrets.ADMIN_LASTNAME }}" \
+            --command "python" \
+            --args "manage.py,create_superadmin" \
+            --max-retries 1 \
+            --task-timeout 120
+          gcloud run jobs execute superadmin-job-${{ github.run_number }} \
+            --region "$REGION" \
+            --wait
+
+      # ── 8. Deploy service to Cloud Run ────────────────────────────────────────
+      - name: Deploy to Cloud Run
+        run: |
+          gcloud run deploy "$SERVICE" \
+            --image "$IMAGE:${{ github.sha }}" \
+            --region "$REGION" \
+            --platform managed \
+            --allow-unauthenticated \
+            --port 8000 \
+            --min-instances 0 \
+            --max-instances 10 \
+            --memory 1Gi \
+            --cpu 1 \
+            --timeout 300 \
+            --concurrency 80 \
+            --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
+            --set-env-vars "DEBUG=False" \
+            --set-env-vars "ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
+            --set-env-vars "CORS_ALLOWED_ORIGINS=${{ secrets.CORS_ALLOWED_ORIGINS }}" \
+            --set-env-vars "ENGINE=django.db.backends.postgresql_psycopg2" \
+            --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
+            --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
+            --set-env-vars "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" \
+            --set-env-vars "DB_HOST=${{ secrets.DB_HOST }}" \
+            --set-env-vars "DB_PORT=${{ secrets.DB_PORT }}" \
+            --set-env-vars "TD_CONNECTION_URL=${{ secrets.TD_CONNECTION_URL }}" \
+            --set-env-vars "POOL_CONNECTION_URL=${{ secrets.POOL_CONNECTION_URL }}" \
+            --set-env-vars "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" \
+            --set-env-vars "SUPABASE_KEY=${{ secrets.SUPABASE_KEY }}" \
+            --set-env-vars "SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}" \
+            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=${{ secrets.SUPABASE_SERVICE_ROLE_SECRET }}" \
+            --set-env-vars "SUPABASE_JWT_PUBLIC_KEY=${{ secrets.SUPABASE_JWT_PUBLIC_KEY }}" \
+            --set-env-vars "SUPABASE_BUCKET=${{ secrets.SUPABASE_BUCKET }}" \
+            --set-env-vars "SUPABASE_DOCUMENTS_BUCKET=${{ secrets.SUPABASE_DOCUMENTS_BUCKET }}" \
+            --set-env-vars "REDIS_URL=${{ secrets.REDIS_URL }}" \
+            --set-env-vars "CELERY_BROKER_URL=${{ secrets.CELERY_BROKER_URL }}" \
+            --set-env-vars "CELERY_RESULT_BACKEND=${{ secrets.CELERY_RESULT_BACKEND }}" \
+            --set-env-vars "UPSTASH_REDIS_REST_URL=${{ secrets.UPSTASH_REDIS_REST_URL }}" \
+            --set-env-vars "UPSTASH_REDIS_REST_TOKEN=${{ secrets.UPSTASH_REDIS_REST_TOKEN }}" \
+            --set-env-vars "UPSTASH_BROKER_REST_URL=${{ secrets.UPSTASH_BROKER_REST_URL }}" \
+            --set-env-vars "UPSTASH_BROKER_REST_TOKEN=${{ secrets.UPSTASH_BROKER_REST_TOKEN }}" \
+            --set-env-vars "UPSTASH_BACKEND_REST_URL=${{ secrets.UPSTASH_BACKEND_REST_URL }}" \
+            --set-env-vars "UPSTASH_BACKEND_REST_TOKEN=${{ secrets.UPSTASH_BACKEND_REST_TOKEN }}" \
+            --set-env-vars "EMAIL_HOST_PASSWORD=${{ secrets.EMAIL_HOST_PASSWORD }}" \
+            --set-env-vars "DEFAULT_FROM_EMAIL=${{ secrets.DEFAULT_FROM_EMAIL }}" \
+            --set-env-vars "ANTHROPIC_API_KEY=${{ secrets.ANTHROPIC_API_KEY }}" \
+            --set-env-vars "OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}" \
+            --set-env-vars "GOOGLE_API_KEY=${{ secrets.GOOGLE_API_KEY }}" \
+            --set-env-vars "GOOGLE_CSE_ID=${{ secrets.GOOGLE_CSE_ID }}" \
+            --set-env-vars "OPENROUTER_API_KEY1=${{ secrets.OPENROUTER_API_KEY1 }}" \
+            --set-env-vars "EMBEDDING_MODEL=${{ secrets.EMBEDDING_MODEL }}" \
+            --set-env-vars "RERANKER_MODEL=${{ secrets.RERANKER_MODEL }}" \
+            --set-env-vars "LLM_MODEL=${{ secrets.LLM_MODEL }}" \
+            --set-env-vars "ADMIN_EMAIL=${{ secrets.ADMIN_EMAIL }}" \
+            --set-env-vars "ADMIN_PASSWORD=${{ secrets.ADMIN_PASSWORD }}" \
+            --set-env-vars "ADMIN_FIRSTNAME=${{ secrets.ADMIN_FIRSTNAME }}" \
+            --set-env-vars "ADMIN_LASTNAME=${{ secrets.ADMIN_LASTNAME }}"
+
+      # ── 9. Output service URL ─────────────────────────────────────────────────
+      - name: Get service URL
+        run: |
+          URL=$(gcloud run services describe "$SERVICE" \
+            --region "$REGION" \
+            --format "value(status.url)")
+          echo "Service deployed to: $URL"
