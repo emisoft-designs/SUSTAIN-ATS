@@ -114,8 +114,8 @@ function useJobFilters(initialSearch = '') {
 export function useJobsPage() {
   const { user, isAuthenticated } = useAuth()
   const userRole    = (user?.role ?? 'candidate') as JobsUserRole
-  const isRecruiter = userRole === 'recruiter' || userRole === 'admin'
-  const isCandidate = userRole === 'candidate'
+  const isRecruiter = isAuthenticated && (userRole === 'recruiter' || userRole === 'admin')
+  const isCandidate = isAuthenticated && userRole === 'candidate'
 
   // Read ?search= written by the dashboard global search bar
   const searchParams  = useSearchParams()
@@ -151,7 +151,7 @@ export function useJobsPage() {
     isError,
   } = useJobs(filters.queryFilters)
 
-  const recommendedQuery = useMyRecommendedJobs()
+  const recommendedQuery = useMyRecommendedJobs(isCandidate)
 
   // ── Data transforms ────────────────────────────────────────────────────────
 

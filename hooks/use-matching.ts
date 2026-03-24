@@ -42,11 +42,12 @@ export function useMatchByApplication(jobId: string, candidateId?: string) {
 }
 
 /** Candidate: top 20 AI-recommended jobs ordered by ranking score. */
-export function useMyRecommendedJobs() {
+export function useMyRecommendedJobs(enabled = true) {
     return useQuery({
         queryKey:  QUERY_KEYS.matching.myJobs(),
         queryFn:   () => matchingService.getMyRecommendedJobs(),
         staleTime: STALE_TIMES.MEDIUM,
+        enabled,
     })
 }
 
