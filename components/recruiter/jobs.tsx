@@ -1,22 +1,29 @@
 'use client'
 
-import { useState, useMemo, useCallback, useRef } from 'react'
+import { useState, useMemo, useCallback, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import {
-  Plus, Search, Filter, Briefcase, Eye, Edit3, Trash2,
+  useReactTable, getCoreRowModel, flexRender,
+  type ColumnDef, type SortingState, getSortedRowModel,
+} from '@tanstack/react-table'
+import {
+  Plus, Search, Briefcase, Eye, Edit3, Trash2,
   Globe, GlobeLock, MoreHorizontal, RefreshCw,
   Users, Star, MessageSquare, CheckCircle2, XCircle,
-  Loader2, ChevronRight, UserPlus, ClipboardList,
+  Loader2, UserPlus, ClipboardList,
+  ChevronUp, ChevronDown, ChevronsUpDown,
 } from 'lucide-react'
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { Separator } from '@/components/ui/separator'
 import { Textarea } from '@/components/ui/textarea'
+import {
+  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+} from '@/components/ui/table'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem,
   DropdownMenuSeparator, DropdownMenuTrigger,
@@ -30,6 +37,10 @@ import {
 import {
   Tabs, TabsContent, TabsList, TabsTrigger,
 } from '@/components/ui/tabs'
+import {
+  Pagination, PaginationContent, PaginationEllipsis,
+  PaginationItem, PaginationLink, PaginationNext, PaginationPrevious,
+} from '@/components/ui/pagination'
 import { CreateJobSheet } from '@/components/jobs/job-create-form'
 import { StageBadge } from '@/components/shared/stage-badge'
 import {
@@ -47,14 +58,17 @@ import {
 import { useGetOrCreateChatRoom } from '@/hooks/use-chat'
 import { toast } from 'sonner'
 import { useRouter } from 'next/navigation'
-import type { JobPost, UIJobPost } from '@/types/jobs.types'
+import { formatDistanceToNow } from 'date-fns'
+import type { JobPost } from '@/types/jobs.types'
 import { toUIJobPost } from '@/types/jobs.types'
 import type { Application } from '@/types/applications.types'
 import type { InterviewerRecommendation, CandidateSearchResult } from '@/services/recruiter-jobs.service'
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Helpers
+// Constants
 // ─────────────────────────────────────────────────────────────────────────────
+
+const PAGE_SIZE = 15
 
 const STATUS_BADGE: Record<string, string> = {
   Active: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300',
@@ -63,12 +77,26 @@ const STATUS_BADGE: Record<string, string> = {
   Closed: 'bg-red-50 text-red-700 border-red-200 dark:bg-red-950 dark:text-red-300',
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
 function initials(name?: string) {
   return (name ?? '?').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()
 }
 
+function buildPageItems(current: number, total: number): (number | 'ellipsis')[] {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1)
+  const items: (number | 'ellipsis')[] = [1]
+  if (current > 3) items.push('ellipsis')
+  for (let p = Math.max(2, current - 1); p <= Math.min(total - 1, current + 1); p++) items.push(p)
+  if (current < total - 2) items.push('ellipsis')
+  items.push(total)
+  return items
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
-// Applications tab
+// Applications tab (inside JobDetailsDialog)
 // ─────────────────────────────────────────────────────────────────────────────
 
 function JobApplicationsTab({ jobId }: { jobId: string }) {
@@ -103,7 +131,6 @@ function JobApplicationsTab({ jobId }: { jobId: string }) {
         </Select>
         <span className="text-xs text-muted-foreground self-center">{data?.count ?? apps.length} records</span>
       </div>
-
       {isLoading ? (
         <div className="space-y-2">{[1,2,3].map(i => <Skeleton key={i} className="h-14 rounded-lg" />)}</div>
       ) : apps.length === 0 ? (
@@ -150,14 +177,13 @@ function JobApplicationsTab({ jobId }: { jobId: string }) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Candidate search tab (top-10 AI matches, job-context only)
+// Candidate search tab
 // ─────────────────────────────────────────────────────────────────────────────
 
 function CandidateSearchTab({ jobId }: { jobId: string }) {
-  const [query, setQuery]         = useState('')
-  const [selected, setSelected]   = useState<string[]>([])
-  const suggestMutation           = useSuggestCandidates()
-
+  const [query, setQuery]       = useState('')
+  const [selected, setSelected] = useState<string[]>([])
+  const suggestMutation         = useSuggestCandidates()
   const { data: results, isLoading, isFetching } = useJobCandidateSearch(jobId, query)
 
   const toggleSelect = (id: string) =>
@@ -168,10 +194,7 @@ function CandidateSearchTab({ jobId }: { jobId: string }) {
     suggestMutation.mutate(
       { jobId, payload: { candidate_ids: selected } },
       {
-        onSuccess: (res) => {
-          toast.success(`${res.queued} candidate(s) added to priority queue`)
-          setSelected([])
-        },
+        onSuccess: (res) => { toast.success(`${res.queued} candidate(s) added to priority queue`); setSelected([]) },
         onError: () => toast.error('Failed to suggest candidates'),
       },
     )
@@ -181,32 +204,24 @@ function CandidateSearchTab({ jobId }: { jobId: string }) {
     <div className="space-y-3">
       <div className="relative">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
-        <Input
-          placeholder="Search candidates by skill, name, location…"
-          value={query}
-          onChange={e => setQuery(e.target.value)}
-          className="pl-9 h-9 text-sm"
-        />
+        <Input placeholder="Search candidates by skill, name, location…" value={query}
+          onChange={e => setQuery(e.target.value)} className="pl-9 h-9 text-sm" />
         {(isLoading || isFetching) && (
           <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 animate-spin text-muted-foreground" />
         )}
       </div>
-
       {selected.length > 0 && (
         <div className="flex items-center justify-between bg-primary/5 border border-primary/20 rounded-lg p-2.5">
-          <span className="text-xs font-medium">{selected.length} candidate(s) selected</span>
-          <Button size="sm" className="h-7 text-xs gap-1 gradient-brand text-white" onClick={handleSuggest}
-            disabled={suggestMutation.isPending}>
+          <span className="text-xs font-medium">{selected.length} selected</span>
+          <Button size="sm" className="h-7 text-xs gap-1 gradient-brand text-white"
+            onClick={handleSuggest} disabled={suggestMutation.isPending}>
             {suggestMutation.isPending ? <Loader2 className="w-3 h-3 animate-spin" /> : <UserPlus className="w-3 h-3" />}
             Suggest to Pipeline
           </Button>
         </div>
       )}
-
       {query.trim().length < 2 ? (
-        <p className="text-xs text-muted-foreground text-center py-6">
-          Type at least 2 characters to search for matching candidates.
-        </p>
+        <p className="text-xs text-muted-foreground text-center py-6">Type at least 2 characters to search.</p>
       ) : results && results.length === 0 ? (
         <p className="text-xs text-muted-foreground text-center py-6">No candidates found.</p>
       ) : (
@@ -214,13 +229,10 @@ function CandidateSearchTab({ jobId }: { jobId: string }) {
           {(results ?? []).map((r: CandidateSearchResult) => {
             const isSelected = selected.includes(r.candidate.id)
             return (
-              <div
-                key={r.candidate.id}
-                onClick={() => toggleSelect(r.candidate.id)}
+              <div key={r.candidate.id} onClick={() => toggleSelect(r.candidate.id)}
                 className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-all ${
                   isSelected ? 'border-primary bg-primary/5' : 'hover:border-primary/20 bg-card'
-                }`}
-              >
+                }`}>
                 <Avatar className="h-8 w-8 shrink-0">
                   <AvatarImage src={r.candidate.avatar_url} />
                   <AvatarFallback className="bg-primary/10 text-primary text-xs font-semibold">
@@ -238,20 +250,12 @@ function CandidateSearchTab({ jobId }: { jobId: string }) {
                   <p className="text-[10px] text-muted-foreground">match</p>
                 </div>
                 {r.is_suggested && (
-                  <Badge className="text-[10px] bg-amber-50 text-amber-700 border-amber-200 shrink-0">
-                    In queue
-                  </Badge>
+                  <Badge className="text-[10px] bg-amber-50 text-amber-700 border-amber-200 shrink-0">In queue</Badge>
                 )}
               </div>
             )
           })}
         </div>
-      )}
-
-      {results && results.length > 0 && (
-        <p className="text-[10px] text-muted-foreground text-center">
-          Showing top {results.length} AI-matched candidates for this job.
-        </p>
       )}
     </div>
   )
@@ -263,10 +267,10 @@ function CandidateSearchTab({ jobId }: { jobId: string }) {
 
 function InterviewerRecommendationsTab({ jobId, recruiterId }: { jobId: string; recruiterId?: string }) {
   const { data: recs, isLoading } = useInterviewerRecommendations(jobId)
-  const approveMutation  = useApproveInterviewerRecommendation()
-  const rejectMutation   = useRejectInterviewerRecommendation()
-  const createChatRoom   = useGetOrCreateChatRoom()
-  const router           = useRouter()
+  const approveMutation = useApproveInterviewerRecommendation()
+  const rejectMutation  = useRejectInterviewerRecommendation()
+  const createChatRoom  = useGetOrCreateChatRoom()
+  const router          = useRouter()
   const [notes, setNotes] = useState<Record<string, string>>({})
 
   const handleApprove = (rec: InterviewerRecommendation) => {
@@ -275,10 +279,7 @@ function InterviewerRecommendationsTab({ jobId, recruiterId }: { jobId: string; 
       {
         onSuccess: (updated) => {
           toast.success(`${rec.candidate_name} approved`)
-          // If a chat room was created, navigate to messages
-          if (updated.chat_room_id) {
-            router.push('/recruiter/messages')
-          }
+          if (updated.chat_room_id) router.push('/recruiter/messages')
         },
         onError: () => toast.error('Failed to approve'),
       },
@@ -306,16 +307,13 @@ function InterviewerRecommendationsTab({ jobId, recruiterId }: { jobId: string; 
     )
   }
 
-  if (isLoading) {
-    return <div className="space-y-2">{[1,2,3].map(i => <Skeleton key={i} className="h-20 rounded-lg" />)}</div>
-  }
+  if (isLoading) return <div className="space-y-2">{[1,2,3].map(i => <Skeleton key={i} className="h-20 rounded-lg" />)}</div>
 
   if (!recs || recs.length === 0) {
     return (
       <div className="py-10 text-center text-sm text-muted-foreground">
         <Star className="w-8 h-8 mx-auto mb-2 text-muted-foreground/30" />
         No candidates recommended by interviewers yet.
-        <p className="text-xs mt-1">Recommendations appear here when candidates pass the interview pipeline.</p>
       </div>
     )
   }
@@ -327,47 +325,32 @@ function InterviewerRecommendationsTab({ jobId, recruiterId }: { jobId: string; 
           <div className="flex items-start gap-3">
             <Avatar className="h-10 w-10 shrink-0">
               <AvatarImage src={rec.candidate_avatar_url} />
-              <AvatarFallback className="bg-primary/10 text-primary font-semibold">
-                {initials(rec.candidate_name)}
-              </AvatarFallback>
+              <AvatarFallback className="bg-primary/10 text-primary font-semibold">{initials(rec.candidate_name)}</AvatarFallback>
             </Avatar>
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <p className="text-sm font-semibold">{rec.candidate_name}</p>
-                {rec.recruiter_approved === true && (
-                  <Badge className="text-[10px] bg-emerald-100 text-emerald-700">Approved</Badge>
-                )}
-                {rec.recruiter_approved === false && (
-                  <Badge className="text-[10px] bg-red-100 text-red-700">Rejected</Badge>
-                )}
-                {rec.recruiter_approved === null && (
-                  <Badge className="text-[10px] bg-amber-100 text-amber-700">Pending Review</Badge>
-                )}
+                {rec.recruiter_approved === true  && <Badge className="text-[10px] bg-emerald-100 text-emerald-700">Approved</Badge>}
+                {rec.recruiter_approved === false && <Badge className="text-[10px] bg-red-100 text-red-700">Rejected</Badge>}
+                {rec.recruiter_approved === null  && <Badge className="text-[10px] bg-amber-100 text-amber-700">Pending Review</Badge>}
               </div>
-              {rec.candidate_headline && (
-                <p className="text-xs text-muted-foreground mt-0.5 truncate">{rec.candidate_headline}</p>
-              )}
+              {rec.candidate_headline && <p className="text-xs text-muted-foreground mt-0.5 truncate">{rec.candidate_headline}</p>}
               <div className="flex gap-3 mt-1 text-xs text-muted-foreground">
-                <span>Interview score: <strong>{rec.interview_score}%</strong></span>
+                <span>Interview: <strong>{rec.interview_score}%</strong></span>
                 <span>Final: <strong>{rec.final_score}%</strong></span>
               </div>
             </div>
           </div>
-
           {rec.recommendation_notes && (
             <p className="text-xs text-muted-foreground bg-muted/40 rounded p-2 leading-relaxed">
               <strong className="text-foreground">Interviewer notes:</strong> {rec.recommendation_notes}
             </p>
           )}
-
           {rec.recruiter_approved === null && (
             <>
-              <Textarea
-                placeholder="Add screening notes (optional)…"
-                value={notes[rec.id] ?? ''}
-                onChange={e => setNotes(prev => ({ ...prev, [rec.id]: e.target.value }))}
-                className="text-xs min-h-[60px] resize-none"
-              />
+              <Textarea placeholder="Add screening notes (optional)…"
+                value={notes[rec.id] ?? ''} onChange={e => setNotes(prev => ({ ...prev, [rec.id]: e.target.value }))}
+                className="text-xs min-h-[60px] resize-none" />
               <div className="flex gap-2">
                 <Button size="sm" variant="outline" className="gap-1 text-emerald-600 border-emerald-200 hover:bg-emerald-50 flex-1"
                   onClick={() => handleApprove(rec)} disabled={approveMutation.isPending}>
@@ -380,7 +363,6 @@ function InterviewerRecommendationsTab({ jobId, recruiterId }: { jobId: string; 
               </div>
             </>
           )}
-
           {rec.recruiter_approved === true && (
             <Button size="sm" variant="outline" className="gap-1.5 w-full"
               onClick={() => handleMessage(rec)} disabled={createChatRoom.isPending}>
@@ -398,11 +380,7 @@ function InterviewerRecommendationsTab({ jobId, recruiterId }: { jobId: string; 
 // ─────────────────────────────────────────────────────────────────────────────
 
 function JobDetailsDialog({
-  job,
-  open,
-  onClose,
-  onEdit,
-  recruiterId,
+  job, open, onClose, onEdit, recruiterId,
 }: {
   job: JobPost | null
   open: boolean
@@ -411,7 +389,6 @@ function JobDetailsDialog({
   recruiterId?: string
 }) {
   const uiJob = useMemo(() => job ? toUIJobPost(job) : null, [job])
-
   if (!job || !uiJob) return null
 
   return (
@@ -425,19 +402,11 @@ function JobDetailsDialog({
               </div>
               <div className="min-w-0">
                 <DialogTitle className="text-base truncate">{job.title}</DialogTitle>
-                <DialogDescription className="text-xs">
-                  {job.company_name} · {job.location ?? '—'}
-                </DialogDescription>
+                <DialogDescription className="text-xs">{job.company_name} · {job.location ?? '—'}</DialogDescription>
                 <div className="flex gap-2 mt-1.5 flex-wrap">
-                  <Badge variant="outline" className={`text-xs ${STATUS_BADGE[uiJob.status]}`}>
-                    {uiJob.status}
-                  </Badge>
-                  {uiJob.salary && (
-                    <Badge variant="secondary" className="text-xs">{uiJob.salary}</Badge>
-                  )}
-                  <Badge variant="secondary" className="text-xs">
-                    {job.applications_count ?? 0} applicants
-                  </Badge>
+                  <Badge variant="outline" className={`text-xs ${STATUS_BADGE[uiJob.status]}`}>{uiJob.status}</Badge>
+                  {uiJob.salary && <Badge variant="secondary" className="text-xs">{uiJob.salary}</Badge>}
+                  <Badge variant="secondary" className="text-xs">{job.applications_count ?? 0} applicants</Badge>
                 </div>
               </div>
             </div>
@@ -459,25 +428,20 @@ function JobDetailsDialog({
               <Star className="w-3.5 h-3.5" />Recommended
             </TabsTrigger>
           </TabsList>
-
           <ScrollArea className="flex-1 px-6 pb-6 pt-3">
-            <TabsContent value="applications" className="mt-0">
-              <JobApplicationsTab jobId={job.id} />
-            </TabsContent>
-
+            <TabsContent value="applications" className="mt-0"><JobApplicationsTab jobId={job.id} /></TabsContent>
             <TabsContent value="search" className="mt-0">
               <div className="mb-3 p-3 bg-blue-50 dark:bg-blue-950 rounded-lg">
                 <p className="text-xs text-blue-700 dark:text-blue-300">
-                  Search for AI-matched candidates. Select multiple and suggest them to the interview pipeline — they'll be prioritised by match score.
+                  Search for AI-matched candidates and suggest them to the interview pipeline.
                 </p>
               </div>
               <CandidateSearchTab jobId={job.id} />
             </TabsContent>
-
             <TabsContent value="recommended" className="mt-0">
               <div className="mb-3 p-3 bg-violet-50 dark:bg-violet-950 rounded-lg">
                 <p className="text-xs text-violet-700 dark:text-violet-300">
-                  These candidates were recommended by interviewers after passing the recruitment pipeline. Approve to enable direct messaging.
+                  Candidates recommended by interviewers after passing the recruitment pipeline.
                 </p>
               </div>
               <InterviewerRecommendationsTab jobId={job.id} recruiterId={recruiterId} />
@@ -490,117 +454,50 @@ function JobDetailsDialog({
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// JobCard
-// ─────────────────────────────────────────────────────────────────────────────
-
-interface JobCardProps {
-  job: JobPost
-  onView:      () => void
-  onEdit:      () => void
-  onDelete:    () => void
-  onPublish:   () => void
-  onUnpublish: () => void
-}
-
-function JobCard({ job, onView, onEdit, onDelete, onPublish, onUnpublish }: JobCardProps) {
-  const uiJob = useMemo(() => toUIJobPost(job), [job])
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="border rounded-xl p-4 hover:border-primary/30 hover:shadow-sm transition-all bg-card"
-    >
-      <div className="flex items-start gap-3">
-        <div className="p-2 bg-primary/10 rounded-lg shrink-0">
-          <Briefcase className="w-4 h-4 text-primary" />
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-start justify-between gap-2 flex-wrap">
-            <div>
-              <h3 className="font-semibold text-sm">{job.title}</h3>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                {job.department ?? '—'} · {job.location ?? '—'}
-              </p>
-            </div>
-            <Badge
-              variant="outline"
-              className={`text-xs border shrink-0 ${STATUS_BADGE[uiJob.status] ?? STATUS_BADGE.Draft}`}
-            >
-              {uiJob.status}
-            </Badge>
-          </div>
-
-          <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-xs text-muted-foreground">
-            {job.job_type && <span className="capitalize">{job.job_type.replace('_', ' ')}</span>}
-            {job.experience_level && <span className="capitalize">{job.experience_level.replace('_', ' ')}</span>}
-            {uiJob.salary && <span className="font-medium text-foreground">{uiJob.salary}</span>}
-            <span>{job.applications_count ?? 0} applicants</span>
-          </div>
-
-          <div className="flex items-center gap-2 mt-3">
-            <Button size="sm" variant="outline" className="h-7 text-xs gap-1" onClick={onView}>
-              <Eye className="w-3 h-3" />Details
-            </Button>
-            <Button size="sm" variant="outline" className="h-7 text-xs gap-1" onClick={onEdit}>
-              <Edit3 className="w-3 h-3" />Edit
-            </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button size="icon" variant="ghost" className="h-7 w-7 ml-auto">
-                  <MoreHorizontal className="w-3.5 h-3.5" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-44">
-                {uiJob.status !== 'Active' ? (
-                  <DropdownMenuItem onClick={onPublish} className="gap-2">
-                    <Globe className="w-3.5 h-3.5 text-emerald-600" />Publish
-                  </DropdownMenuItem>
-                ) : (
-                  <DropdownMenuItem onClick={onUnpublish} className="gap-2">
-                    <GlobeLock className="w-3.5 h-3.5 text-amber-600" />Unpublish
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={onDelete} className="gap-2 text-destructive focus:text-destructive">
-                  <Trash2 className="w-3.5 h-3.5" />Delete
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </div>
-      </div>
-    </motion.div>
-  )
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
 // Page
 // ─────────────────────────────────────────────────────────────────────────────
 
 export default function RecruiterJobsPage() {
-  const [search,        setSearch]       = useState('')
-  const [statusFilter,  setStatusFilter] = useState('all')
-  const [viewingJob,    setViewingJob]   = useState<JobPost | null>(null)
-  const [editingJob,    setEditingJob]   = useState<JobPost | null>(null)
-  const [createOpen,    setCreateOpen]   = useState(false)
+  const [search,       setSearch]      = useState('')
+  const [debouncedSearch, setDebounced] = useState('')
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [page,         setPage]        = useState(1)
+  const [sorting,      setSorting]     = useState<SortingState>([])
+  const [viewingJob,   setViewingJob]  = useState<JobPost | null>(null)
+  const [editingJob,   setEditingJob]  = useState<JobPost | null>(null)
+  const [createOpen,   setCreateOpen]  = useState(false)
 
-  const filters = useMemo(() => ({
-    ...(search && { search }),
+  // Debounce search
+  useEffect(() => {
+    const t = setTimeout(() => { setDebounced(search); setPage(1) }, 350)
+    return () => clearTimeout(t)
+  }, [search])
+
+  // Reset page on filter change
+  useEffect(() => { setPage(1) }, [statusFilter])
+
+  const queryFilters = useMemo(() => ({
+    ...(debouncedSearch && { search: debouncedSearch }),
     ...(statusFilter === 'active' && { is_active: true,  is_published: true  }),
     ...(statusFilter === 'draft'  && { is_active: true,  is_published: false }),
-    ...(statusFilter === 'paused' && { is_active: false }),
-    ordering: '-created_at' as const,
-  }), [search, statusFilter])
+    ...(statusFilter === 'paused' && { is_active: false  }),
+    ordering:  '-created_at' as const,
+    page,
+    page_size: PAGE_SIZE,
+  }), [debouncedSearch, statusFilter, page])
 
-  const { data: jobsData, isLoading, isFetching } = useJobs(filters)
+  const { data: jobsData, isLoading, isFetching } = useJobs(queryFilters)
   const deleteJob    = useDeleteJob()
   const publishJob   = usePublishJob()
   const unpublishJob = useUnpublishJob()
 
-  const jobs           = jobsData?.results ?? []
-  const activeCount    = jobs.filter(j => j.is_active && j.is_published).length
-  const draftsCount    = jobs.filter(j => j.is_active && !j.is_published).length
+  const jobs       = jobsData?.results ?? []
+  const totalCount = jobsData?.count ?? 0
+  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
+
+  // Summary counts from current page (approximate when paginated)
+  const activeCount     = jobs.filter(j => j.is_active && j.is_published).length
+  const draftsCount     = jobs.filter(j => j.is_active && !j.is_published).length
   const totalApplicants = jobs.reduce((s, j) => s + (j.applications_count ?? 0), 0)
 
   const handleDelete = useCallback((id: string) => {
@@ -609,24 +506,159 @@ export default function RecruiterJobsPage() {
   }, [deleteJob])
 
   const handlePublish   = useCallback((id: string) =>
-    publishJob.mutate(id,   { onSuccess: () => toast.success('Job published') }), [publishJob])
-
+    publishJob.mutate(id,   { onSuccess: () => toast.success('Job published')   }), [publishJob])
   const handleUnpublish = useCallback((id: string) =>
     unpublishJob.mutate(id, { onSuccess: () => toast.success('Job unpublished') }), [unpublishJob])
+
+  // ── TanStack Table columns ─────────────────────────────────────────────────
+  const columns = useMemo<ColumnDef<JobPost>[]>(() => [
+    {
+      accessorKey: 'title',
+      header: ({ column }) => (
+        <button className="flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+          onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}>
+          Position
+          {column.getIsSorted() === 'asc'  ? <ChevronUp className="w-3 h-3" />
+           : column.getIsSorted() === 'desc' ? <ChevronDown className="w-3 h-3" />
+           : <ChevronsUpDown className="w-3 h-3 opacity-40" />}
+        </button>
+      ),
+      cell: ({ row }) => {
+        const job = row.original
+        return (
+          <div className="min-w-0">
+            <p className="font-medium text-sm truncate max-w-[220px]">{job.title}</p>
+            <p className="text-xs text-muted-foreground truncate max-w-[220px]">
+              {job.department ?? '—'} · {job.location ?? '—'}
+            </p>
+          </div>
+        )
+      },
+    },
+    {
+      accessorKey: 'status',
+      header: () => <span className="text-xs font-medium text-muted-foreground">Status</span>,
+      cell: ({ row }) => {
+        const uiJob = toUIJobPost(row.original)
+        return (
+          <Badge variant="outline" className={`text-xs whitespace-nowrap ${STATUS_BADGE[uiJob.status] ?? STATUS_BADGE.Draft}`}>
+            {uiJob.status}
+          </Badge>
+        )
+      },
+    },
+    {
+      accessorKey: 'job_type',
+      header: () => <span className="text-xs font-medium text-muted-foreground">Type</span>,
+      cell: ({ row }) => (
+        <span className="text-xs text-muted-foreground capitalize whitespace-nowrap">
+          {row.original.job_type?.replace('_', ' ') ?? '—'}
+        </span>
+      ),
+    },
+    {
+      accessorKey: 'applications_count',
+      header: ({ column }) => (
+        <button className="flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+          onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}>
+          Applicants
+          {column.getIsSorted() === 'asc'  ? <ChevronUp className="w-3 h-3" />
+           : column.getIsSorted() === 'desc' ? <ChevronDown className="w-3 h-3" />
+           : <ChevronsUpDown className="w-3 h-3 opacity-40" />}
+        </button>
+      ),
+      cell: ({ row }) => (
+        <div className="flex items-center gap-1.5">
+          <Users className="w-3.5 h-3.5 text-muted-foreground" />
+          <span className="text-sm font-medium">{row.original.applications_count ?? 0}</span>
+        </div>
+      ),
+    },
+    {
+      accessorKey: 'created_at',
+      header: ({ column }) => (
+        <button className="flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+          onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}>
+          Posted
+          {column.getIsSorted() === 'asc'  ? <ChevronUp className="w-3 h-3" />
+           : column.getIsSorted() === 'desc' ? <ChevronDown className="w-3 h-3" />
+           : <ChevronsUpDown className="w-3 h-3 opacity-40" />}
+        </button>
+      ),
+      cell: ({ row }) => (
+        <span className="text-xs text-muted-foreground whitespace-nowrap">
+          {row.original.created_at
+            ? formatDistanceToNow(new Date(row.original.created_at), { addSuffix: true })
+            : '—'}
+        </span>
+      ),
+    },
+    {
+      id: 'actions',
+      header: () => null,
+      cell: ({ row }) => {
+        const job   = row.original
+        const uiJob = toUIJobPost(job)
+        return (
+          <div className="flex items-center justify-end gap-1">
+            <Button size="sm" variant="ghost" className="h-7 w-7 p-0"
+              onClick={() => setViewingJob(job)}>
+              <Eye className="w-3.5 h-3.5" />
+            </Button>
+            <Button size="sm" variant="ghost" className="h-7 w-7 p-0"
+              onClick={() => setEditingJob(job)}>
+              <Edit3 className="w-3.5 h-3.5" />
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="icon" variant="ghost" className="h-7 w-7">
+                  <MoreHorizontal className="w-3.5 h-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                {uiJob.status !== 'Active' ? (
+                  <DropdownMenuItem onClick={() => handlePublish(job.id)} className="gap-2">
+                    <Globe className="w-3.5 h-3.5 text-emerald-600" />Publish
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem onClick={() => handleUnpublish(job.id)} className="gap-2">
+                    <GlobeLock className="w-3.5 h-3.5 text-amber-600" />Unpublish
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => handleDelete(job.id)}
+                  className="gap-2 text-destructive focus:text-destructive">
+                  <Trash2 className="w-3.5 h-3.5" />Delete
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        )
+      },
+    },
+  ], [handleDelete, handlePublish, handleUnpublish])
+
+  const table = useReactTable({
+    data: jobs,
+    columns,
+    state: { sorting },
+    onSortingChange: setSorting,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    manualPagination: true,
+    pageCount: totalPages,
+  })
 
   return (
     <main className="flex flex-col gap-6 p-4 md:p-6 max-w-7xl mx-auto w-full">
 
       {/* Header */}
-      <motion.div
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-      >
+      <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
+        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold" style={{ fontFamily: 'Syne, sans-serif' }}>Job Posts</h1>
           <p className="text-muted-foreground text-sm mt-1">
-            {isLoading ? 'Loading...' : `${jobsData?.count ?? 0} positions`}
+            {isLoading ? 'Loading…' : `${totalCount} position${totalCount !== 1 ? 's' : ''}`}
             {isFetching && !isLoading && <RefreshCw className="w-3 h-3 inline ml-1.5 animate-spin" />}
           </p>
         </div>
@@ -638,12 +670,12 @@ export default function RecruiterJobsPage() {
       {/* Quick Stats */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         {[
-          { label: 'Total Jobs',  value: String(jobsData?.count ?? 0), color: 'text-blue-600',    bg: 'bg-blue-50 dark:bg-blue-950',       icon: Briefcase },
-          { label: 'Active',      value: String(activeCount),          color: 'text-emerald-600', bg: 'bg-emerald-50 dark:bg-emerald-950', icon: Globe     },
-          { label: 'Drafts',      value: String(draftsCount),          color: 'text-amber-600',   bg: 'bg-amber-50 dark:bg-amber-950',     icon: Edit3     },
-          { label: 'Applicants',  value: String(totalApplicants),      color: 'text-violet-600',  bg: 'bg-violet-50 dark:bg-violet-950',   icon: Filter    },
+          { label: 'Total',      value: String(totalCount),      color: 'text-blue-600',    bg: 'bg-blue-50 dark:bg-blue-950',       icon: Briefcase },
+          { label: 'Active',     value: String(activeCount),     color: 'text-emerald-600', bg: 'bg-emerald-50 dark:bg-emerald-950', icon: Globe     },
+          { label: 'Drafts',     value: String(draftsCount),     color: 'text-amber-600',   bg: 'bg-amber-50 dark:bg-amber-950',     icon: Edit3     },
+          { label: 'Applicants', value: String(totalApplicants), color: 'text-violet-600',  bg: 'bg-violet-50 dark:bg-violet-950',   icon: Users     },
         ].map(s => (
-          <Card key={s.label} className="border-border">
+          <Card key={s.label}>
             <CardContent className="p-3 flex items-center gap-3">
               <div className={`p-2 rounded-lg ${s.bg} shrink-0`}>
                 <s.icon className={`w-4 h-4 ${s.color}`} />
@@ -657,19 +689,17 @@ export default function RecruiterJobsPage() {
         ))}
       </div>
 
-      {/* Filters */}
+      {/* Toolbar: search + status filter */}
       <div className="flex flex-col sm:flex-row gap-2">
         <div className="relative flex-1 max-w-sm">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-          <Input
-            placeholder="Search jobs..."
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            className="pl-9 h-9"
-          />
+          <Input placeholder="Search by title, department, location…"
+            value={search} onChange={e => setSearch(e.target.value)} className="pl-9 h-9" />
         </div>
         <Select value={statusFilter} onValueChange={setStatusFilter}>
-          <SelectTrigger className="w-full sm:w-36 h-9"><SelectValue placeholder="All statuses" /></SelectTrigger>
+          <SelectTrigger className="w-full sm:w-40 h-9">
+            <SelectValue placeholder="All statuses" />
+          </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All statuses</SelectItem>
             <SelectItem value="active">Active</SelectItem>
@@ -679,63 +709,110 @@ export default function RecruiterJobsPage() {
         </Select>
       </div>
 
-      {/* Jobs Grid */}
-      {isLoading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-44 w-full rounded-xl" />)}
+      {/* DataTable */}
+      <Card className="overflow-hidden">
+        <div className={`overflow-x-auto transition-opacity ${isFetching && !isLoading ? 'opacity-70' : ''}`}>
+          <Table>
+            <TableHeader>
+              {table.getHeaderGroups().map(hg => (
+                <TableRow key={hg.id} className="bg-muted/40 hover:bg-muted/40">
+                  {hg.headers.map(header => (
+                    <TableHead key={header.id} className="h-10 py-0">
+                      {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
+                    </TableHead>
+                  ))}
+                </TableRow>
+              ))}
+            </TableHeader>
+            <TableBody>
+              {isLoading ? (
+                Array.from({ length: 8 }).map((_, i) => (
+                  <TableRow key={i}>
+                    {columns.map((_, ci) => (
+                      <TableCell key={ci}><Skeleton className="h-4 w-full rounded" /></TableCell>
+                    ))}
+                  </TableRow>
+                ))
+              ) : table.getRowModel().rows.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={columns.length} className="py-16 text-center">
+                    <div className="flex flex-col items-center gap-2 text-muted-foreground">
+                      <Briefcase className="w-10 h-10 opacity-20" />
+                      <p className="font-medium">No jobs found</p>
+                      <p className="text-sm">
+                        {search || statusFilter !== 'all' ? 'Try adjusting your filters.' : 'Post your first job to start hiring.'}
+                      </p>
+                      {statusFilter === 'all' && !search && (
+                        <Button className="gradient-brand text-white gap-2 mt-1" onClick={() => setCreateOpen(true)}>
+                          <Plus className="w-4 h-4" />Post New Job
+                        </Button>
+                      )}
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ) : (
+                table.getRowModel().rows.map(row => (
+                  <TableRow
+                    key={row.id}
+                    className="cursor-pointer hover:bg-muted/30 transition-colors"
+                    onClick={() => setViewingJob(row.original)}
+                  >
+                    {row.getVisibleCells().map(cell => (
+                      <TableCell key={cell.id} className="py-3"
+                        onClick={cell.column.id === 'actions' ? e => e.stopPropagation() : undefined}>
+                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
         </div>
-      ) : jobs.length === 0 ? (
-        <Card>
-          <CardContent className="py-16 flex flex-col items-center gap-3 text-center">
-            <Briefcase className="w-12 h-12 text-muted-foreground/30" />
-            <p className="font-medium text-muted-foreground">No jobs found</p>
-            <p className="text-sm text-muted-foreground">
-              {search || statusFilter !== 'all' ? 'Try adjusting your filters.' : 'Post your first job to start hiring.'}
+
+        {/* Pagination */}
+        {totalPages > 1 && (
+          <div className="border-t px-4 py-3 flex items-center justify-between gap-4">
+            <p className="text-xs text-muted-foreground">
+              Page {page} of {totalPages} · {totalCount} total
             </p>
-            {statusFilter === 'all' && !search && (
-              <Button className="gradient-brand text-white gap-2 mt-1" onClick={() => setCreateOpen(true)}>
-                <Plus className="w-4 h-4" />Post New Job
-              </Button>
-            )}
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {jobs.map(job => (
-            <JobCard
-              key={job.id}
-              job={job}
-              onView={()      => setViewingJob(job)}
-              onEdit={()      => setEditingJob(job)}
-              onDelete={()    => handleDelete(job.id)}
-              onPublish={()   => handlePublish(job.id)}
-              onUnpublish={() => handleUnpublish(job.id)}
-            />
-          ))}
-        </div>
-      )}
+            <Pagination className="w-auto mx-0">
+              <PaginationContent>
+                <PaginationItem>
+                  <PaginationPrevious onClick={() => setPage(p => Math.max(1, p - 1))}
+                    aria-disabled={page === 1}
+                    className={page === 1 ? 'pointer-events-none opacity-50' : 'cursor-pointer'} />
+                </PaginationItem>
+                {buildPageItems(page, totalPages).map((item, i) =>
+                  item === 'ellipsis' ? (
+                    <PaginationItem key={`e${i}`}><PaginationEllipsis /></PaginationItem>
+                  ) : (
+                    <PaginationItem key={item}>
+                      <PaginationLink isActive={item === page} onClick={() => setPage(item)} className="cursor-pointer">
+                        {item}
+                      </PaginationLink>
+                    </PaginationItem>
+                  ),
+                )}
+                <PaginationItem>
+                  <PaginationNext onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                    aria-disabled={page === totalPages}
+                    className={page === totalPages ? 'pointer-events-none opacity-50' : 'cursor-pointer'} />
+                </PaginationItem>
+              </PaginationContent>
+            </Pagination>
+          </div>
+        )}
+      </Card>
 
-      {/* Create Job Sheet */}
-      <CreateJobSheet
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        onSuccess={() => setCreateOpen(false)}
-      />
+      {/* Sheets */}
+      <CreateJobSheet open={createOpen} onOpenChange={setCreateOpen} onSuccess={() => setCreateOpen(false)} />
+      <CreateJobSheet open={!!editingJob} onOpenChange={v => !v && setEditingJob(null)}
+        initialData={editingJob} isEditing={!!editingJob} onSuccess={() => setEditingJob(null)} />
 
-      {/* Edit Job Sheet */}
-      <CreateJobSheet
-        open={!!editingJob}
-        onOpenChange={v => !v && setEditingJob(null)}
-        initialData={editingJob}
-        isEditing={!!editingJob}
-        onSuccess={() => setEditingJob(null)}
-      />
-
-      {/* Job Details Dialog — tabbed: Applications / Candidate Search / Interviewer Recs */}
+      {/* Job Details Dialog */}
       <JobDetailsDialog
-        job={viewingJob}
-        open={!!viewingJob}
-        onClose={() => setViewingJob(null)}
+        job={viewingJob} open={!!viewingJob} onClose={() => setViewingJob(null)}
         onEdit={() => { setEditingJob(viewingJob); setViewingJob(null) }}
       />
     </main>

@@ -348,13 +348,12 @@ export const CANDIDATE_DASHBOARD_SIDENAV_ITEMS = [
 ] as const
 
 export const RECRUITER_DASHBOARD_SIDENAV_ITEMS = [
-  { href: "/recruiter/[id]",              label: "Dashboard",    icon: LayoutDashboard },
-  { href: "/recruiter/[id]/jobs",         label: "Job Posts",    icon: Briefcase },
-  { href: "/recruiter/[id]/candidates",   label: "Candidates",   icon: Users },
-  { href: "/recruiter/[id]/applications", label: "Applications", icon: ClipboardList },
-  { href: "/recruiter/[id]/interviews",   label: "Interviews",   icon: Calendar },
-  { href: "/recruiter/[id]/messages",     label: "Messages",     icon: MessageSquare },
-  { href: "/recruiter/[id]/analytics",    label: "Analytics",    icon: BarChart3 },
+  { href: "/recruiter/[id]",            label: "Dashboard",  icon: LayoutDashboard },
+  { href: "/recruiter/[id]/jobs",       label: "Job Posts",  icon: Briefcase },
+  { href: "/recruiter/[id]/candidates", label: "Candidates", icon: Users },
+  { href: "/recruiter/[id]/interviews", label: "Interviews", icon: Calendar },
+  { href: "/recruiter/[id]/messages",   label: "Messages",   icon: MessageSquare },
+  { href: "/recruiter/[id]/analytics",  label: "Analytics",  icon: BarChart3 },
   // These below are not needed as they are already part of the User Nav
   // { href: "/recruiter/[id]/profile",    label: "Profile",      icon: User },
   // { href: "/recruiter/[id]/settings",   label: "Settings",     icon: Settings },

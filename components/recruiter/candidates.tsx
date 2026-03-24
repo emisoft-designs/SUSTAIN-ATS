@@ -16,15 +16,15 @@
  *   - Detail dialog   — application-centric view: stage log, scores, actions
  */
 
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import {
   Search, Users, Briefcase, Eye, RefreshCw,
   CheckCircle2, XCircle, Clock, Shield,
   ChevronUp, ChevronDown, ChevronsUpDown,
-  ArrowRight, Star, MessageSquare, TrendingUp,
+  ArrowRight, Star, TrendingUp,
 } from 'lucide-react'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
@@ -42,7 +42,11 @@ import {
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { TableSkeleton, SectionSpinner } from '@/components/ui/spinner'
+import { TableSkeleton } from '@/components/ui/spinner'
+import {
+  Pagination, PaginationContent, PaginationEllipsis,
+  PaginationItem, PaginationLink, PaginationNext, PaginationPrevious,
+} from '@/components/ui/pagination'
 import {
   useApplications, useAdvanceApplicationStage, useRecruiterDecision,
 } from '@/hooks'
@@ -52,6 +56,18 @@ import { toast } from 'sonner'
 import type { Application, ApplicationStage } from '@/types/applications.types'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
+
+const PAGE_SIZE = 20
+
+function buildPageItems(current: number, total: number): (number | 'ellipsis')[] {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1)
+  const items: (number | 'ellipsis')[] = [1]
+  if (current > 3) items.push('ellipsis')
+  for (let p = Math.max(2, current - 1); p <= Math.min(total - 1, current + 1); p++) items.push(p)
+  if (current < total - 2) items.push('ellipsis')
+  items.push(total)
+  return items
+}
 
 const PIPELINE_STAGES: ApplicationStage[] = [
   'applied', 'screening', 'background', 'assessment',
@@ -347,13 +363,22 @@ function ApplicationDetailDialog({
 // ── Main Page ─────────────────────────────────────────────────────────────────
 
 export default function RecruiterCandidatesPage() {
-  const [search, setSearch]       = useState('')
-  const [jobFilter, setJobFilter] = useState('all')
+  const [search, setSearch]           = useState('')
+  const [debouncedSearch, setDebounced] = useState('')
+  const [jobFilter, setJobFilter]     = useState('all')
   const [stageFilter, setStageFilter] = useState('all')
-  const [selected, setSelected]   = useState<Application | null>(null)
-  const [sortBy, setSortBy]       = useState<{ field: SortField; dir: 'asc' | 'desc' }>({
+  const [page, setPage]               = useState(1)
+  const [selected, setSelected]       = useState<Application | null>(null)
+  const [sortBy, setSortBy]           = useState<{ field: SortField; dir: 'asc' | 'desc' }>({
     field: 'match_score', dir: 'desc',
   })
+
+  // Debounce search input; reset page when any filter changes
+  useEffect(() => {
+    const t = setTimeout(() => { setDebounced(search); setPage(1) }, 350)
+    return () => clearTimeout(t)
+  }, [search])
+  useEffect(() => { setPage(1) }, [jobFilter, stageFilter])
 
   // Fetch recruiter's own jobs for the job selector
   const { data: jobsData } = useJobs({ ordering: '-created_at', page_size: 100 } as any)
@@ -361,13 +386,17 @@ export default function RecruiterCandidatesPage() {
 
   // Application-anchored: only candidates who applied
   const { data, isLoading, isFetching } = useApplications({
-    ...(jobFilter !== 'all'   && { job_id: jobFilter }),
-    ...(stageFilter !== 'all' && { stage: stageFilter as ApplicationStage }),
-    ...(search                && { search }),
-    ordering: '-created_at',
-  })
+    ...(jobFilter !== 'all'    && { job_id: jobFilter }),
+    ...(stageFilter !== 'all'  && { stage: stageFilter as ApplicationStage }),
+    ...(debouncedSearch        && { search: debouncedSearch }),
+    ordering:  '-created_at',
+    page,
+    page_size: PAGE_SIZE,
+  } as any)
 
   const applications: Application[] = (data as any)?.results ?? []
+  const total      = (data as any)?.count ?? applications.length
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
   const sorted = useMemo(() => {
     const arr = [...applications]
@@ -383,10 +412,9 @@ export default function RecruiterCandidatesPage() {
     return arr
   }, [applications, sortBy])
 
-  // Quick stats derived from current filtered set
-  const total      = (data as any)?.count ?? applications.length
-  const avgMatch   = applications.length ? Math.round(applications.reduce((s, a) => s + (a.match_score ?? 0), 0) / applications.length) : 0
-  const hiredCount = applications.filter((a) => a.stage === 'hired').length
+  // Quick stats from current page results
+  const avgMatch    = applications.length ? Math.round(applications.reduce((s, a) => s + (a.match_score ?? 0), 0) / applications.length) : 0
+  const hiredCount  = applications.filter((a) => a.stage === 'hired').length
   const shortlisted = applications.filter((a) => a.recruiter_approved).length
 
   return (
@@ -435,8 +463,11 @@ export default function RecruiterCandidatesPage() {
             placeholder="Search candidate or job title…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="pl-9 h-9"
+            className="pl-9 h-9 pr-8"
           />
+          {isFetching && !isLoading && (
+            <RefreshCw className="absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 animate-spin text-muted-foreground" />
+          )}
         </div>
         <Select value={jobFilter} onValueChange={setJobFilter}>
           <SelectTrigger className="w-full sm:w-52 h-9">
@@ -577,6 +608,44 @@ export default function RecruiterCandidatesPage() {
           </Table>
         </div>
       </Card>
+
+      {/* Pagination */}
+      {totalPages > 1 && (
+        <div className={`flex items-center justify-between gap-4 ${isFetching ? 'opacity-60' : ''} transition-opacity`}>
+          <p className="text-xs text-muted-foreground">
+            Page {page} of {totalPages} · {total} total
+          </p>
+          <Pagination className="w-auto mx-0">
+            <PaginationContent>
+              <PaginationItem>
+                <PaginationPrevious
+                  onClick={() => setPage(p => Math.max(1, p - 1))}
+                  aria-disabled={page === 1}
+                  className={page === 1 ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
+                />
+              </PaginationItem>
+              {buildPageItems(page, totalPages).map((item, i) =>
+                item === 'ellipsis' ? (
+                  <PaginationItem key={`e${i}`}><PaginationEllipsis /></PaginationItem>
+                ) : (
+                  <PaginationItem key={item}>
+                    <PaginationLink isActive={item === page} onClick={() => setPage(item)} className="cursor-pointer">
+                      {item}
+                    </PaginationLink>
+                  </PaginationItem>
+                ),
+              )}
+              <PaginationItem>
+                <PaginationNext
+                  onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                  aria-disabled={page === totalPages}
+                  className={page === totalPages ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
+                />
+              </PaginationItem>
+            </PaginationContent>
+          </Pagination>
+        </div>
+      )}
 
       {/* Application Detail Dialog */}
       <ApplicationDetailDialog

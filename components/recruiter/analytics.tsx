@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { motion } from 'framer-motion'
 import {
   TrendingUp, Target, Clock, BarChart3, RefreshCw,
-  CheckCircle, Users, Briefcase, ArrowUpRight,
+  CheckCircle, Users, ArrowUpRight,
 } from 'lucide-react'
 import {
   ResponsiveContainer,
@@ -12,11 +12,11 @@ import {
   BarChart, Bar, Cell, Legend,
 } from 'recharts'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
-import { Skeleton } from '@/components/ui/skeleton'
 import { Badge } from '@/components/ui/badge'
+import { Skeleton } from '@/components/ui/skeleton'
 import { StatCard } from '@/components/shared/stat-card'
-import { PipelineChart } from '@/components/shared/pipeline-chart'
-import { useRecruiterDashboard, useHiringMetrics, useRecruitmentFunnel } from '@/hooks'
+import { StageDot } from '@/components/shared/stage-badge'
+import { useRecruiterDashboard, useHiringMetrics, useRecruitmentFunnel, useApplications } from '@/hooks'
 
 // ── Color palette ──────────────────────────────────────────────────────────────
 const BRAND_GRADIENT = ['#6366f1', '#8b5cf6', '#a78bfa']
@@ -31,6 +31,11 @@ const STAGE_COLORS: Record<string, string> = {
   hired:       '#059669',
   rejected:    '#f87171',
 }
+
+const PIPELINE_STAGES = [
+  'applied', 'screening', 'background', 'assessment',
+  'video_intro', 'interview', 'offer', 'hired', 'rejected',
+]
 
 // ── Custom Area Tooltip ────────────────────────────────────────────────────────
 function AreaTooltip({ active, payload, label }: any) {
@@ -51,7 +56,7 @@ function AreaTooltip({ active, payload, label }: any) {
 
 // ── Funnel Bar ─────────────────────────────────────────────────────────────────
 function FunnelBar({ stage, count, max }: { stage: string; count: number; max: number }) {
-  const pct = max > 0 ? Math.round((count / max) * 100) : 0
+  const pct   = max > 0 ? Math.round((count / max) * 100) : 0
   const color = STAGE_COLORS[stage] ?? '#94a3b8'
   return (
     <div className="flex items-center gap-3">
@@ -59,10 +64,7 @@ function FunnelBar({ stage, count, max }: { stage: string; count: number; max: n
         {stage.replace('_', ' ')}
       </span>
       <div className="flex-1 bg-muted rounded-full h-5 relative overflow-hidden">
-        <div
-          className="h-full rounded-full transition-all duration-700"
-          style={{ width: `${pct}%`, backgroundColor: color }}
-        />
+        <div className="h-full rounded-full transition-all duration-700" style={{ width: `${pct}%`, backgroundColor: color }} />
         <span className="absolute inset-0 flex items-center justify-center text-[10px] font-medium text-foreground">
           {count}
         </span>
@@ -72,69 +74,57 @@ function FunnelBar({ stage, count, max }: { stage: string; count: number; max: n
   )
 }
 
-// ── Stage pipeline order ───────────────────────────────────────────────────────
 const FUNNEL_ORDER = ['applied', 'screening', 'background', 'assessment', 'video_intro', 'interview', 'offer', 'hired']
 
 // ── Main Analytics Page ────────────────────────────────────────────────────────
 export default function RecruiterAnalyticsPage() {
-  const { data: dashboard, isLoading: dashLoading } = useRecruiterDashboard()
-  const { data: metrics,   isLoading: metricsLoading } = useHiringMetrics(6)
-  const { data: funnel,    isLoading: funnelLoading } = useRecruitmentFunnel()
+  const [stageFilter, setStageFilter] = useState('all')
 
-  const byStage = dashboard?.by_stage ?? {}
+  const { data: dashboard,  isLoading: dashLoading    } = useRecruiterDashboard()
+  const { data: metrics,    isLoading: metricsLoading  } = useHiringMetrics(6)
+  const { data: funnel,     isLoading: funnelLoading   } = useRecruitmentFunnel()
+  const { data: allAppsData, isLoading: appsLoading    } = useApplications({ page_size: 500 } as any)
+
+  const allApps       = (allAppsData as any)?.results ?? []
+  const byStage       = dashboard?.by_stage ?? {}
   const funnelByStage = (funnel as any)?.by_stage ?? byStage
+  const funnelMax     = Math.max(...FUNNEL_ORDER.map(s => funnelByStage[s] ?? 0), 1)
 
-  // Derive monthly hires + targets for the area chart
-  const monthlyData = metrics?.by_month ?? []
-  const conversionData = (metrics as any)?.pipeline_conversion ?? []
-  const timeToHireTrend = (metrics as any)?.time_to_hire_trend ?? []
+  const monthlyData      = metrics?.by_month ?? []
+  const conversionData   = (metrics as any)?.pipeline_conversion ?? []
+  const timeToHireTrend  = (metrics as any)?.time_to_hire_trend ?? []
+
+  // Stage counts from real application data for the interactive grid
+  const stageCounts = PIPELINE_STAGES.reduce((acc, s) => ({
+    ...acc, [s]: allApps.filter((a: any) => a.stage === s).length,
+  }), {} as Record<string, number>)
 
   const summaryStats = [
     {
-      label: 'Avg Time to Hire',
-      value: String(Math.round(metrics?.avg_time_to_hire_days ?? 0)),
-      suffix: ' days',
-      change: 'From application to offer',
-      trend: 'neutral' as const,
-      icon: Clock,
-      colorClass: 'text-blue-600',
-      bgClass: 'bg-blue-50 dark:bg-blue-950',
+      label: 'Avg Time to Hire', value: String(Math.round(metrics?.avg_time_to_hire_days ?? 0)),
+      suffix: ' days', change: 'From application to offer', trend: 'neutral' as const,
+      icon: Clock, colorClass: 'text-blue-600', bgClass: 'bg-blue-50 dark:bg-blue-950',
     },
     {
-      label: 'Offer Acceptance',
-      value: String(Math.round((metrics?.offer_acceptance_rate ?? 0) * 100)),
-      suffix: '%',
-      change: 'Candidates accepting offers',
-      trend: 'up' as const,
-      icon: CheckCircle,
-      colorClass: 'text-emerald-600',
-      bgClass: 'bg-emerald-50 dark:bg-emerald-950',
+      label: 'Offer Acceptance', value: String(Math.round((metrics?.offer_acceptance_rate ?? 0) * 100)),
+      suffix: '%', change: 'Candidates accepting offers', trend: 'up' as const,
+      icon: CheckCircle, colorClass: 'text-emerald-600', bgClass: 'bg-emerald-50 dark:bg-emerald-950',
     },
     {
-      label: 'Interview → Offer',
-      value: String(Math.round(((metrics as any)?.interview_to_offer_rate ?? 0) * 100)),
-      suffix: '%',
-      change: 'Conversion rate',
-      trend: 'up' as const,
-      icon: Target,
-      colorClass: 'text-violet-600',
-      bgClass: 'bg-violet-50 dark:bg-violet-950',
+      label: 'Interview → Offer', value: String(Math.round(((metrics as any)?.interview_to_offer_rate ?? 0) * 100)),
+      suffix: '%', change: 'Conversion rate', trend: 'up' as const,
+      icon: Target, colorClass: 'text-violet-600', bgClass: 'bg-violet-50 dark:bg-violet-950',
     },
     {
-      label: 'Total Applicants',
-      value: String(dashboard?.total_applicants ?? 0),
-      change: 'All time across all jobs',
-      trend: 'up' as const,
-      icon: Users,
-      colorClass: 'text-amber-600',
-      bgClass: 'bg-amber-50 dark:bg-amber-950',
+      label: 'Total Applicants', value: String(dashboard?.total_applicants ?? 0),
+      change: 'All time across all jobs', trend: 'up' as const,
+      icon: Users, colorClass: 'text-amber-600', bgClass: 'bg-amber-50 dark:bg-amber-950',
     },
   ]
 
-  const funnelMax = Math.max(...FUNNEL_ORDER.map(s => funnelByStage[s] ?? 0), 1)
-
   return (
     <main className="flex flex-col gap-6 p-4 md:p-6 max-w-7xl mx-auto w-full">
+
       {/* Header */}
       <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
         <h1 className="text-2xl font-bold" style={{ fontFamily: 'Syne, sans-serif' }}>Analytics</h1>
@@ -153,8 +143,9 @@ export default function RecruiterAnalyticsPage() {
         ))}
       </div>
 
-      {/* Charts row 1 */}
+      {/* Row 1: Monthly Hires + Interactive Stage Distribution */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
         {/* Monthly Hires Area Chart — 2/3 width */}
         <motion.div className="lg:col-span-2" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }}>
           <Card className="h-full">
@@ -175,11 +166,11 @@ export default function RecruiterAnalyticsPage() {
                     <defs>
                       <linearGradient id="hiredGradient" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="5%"  stopColor="#6366f1" stopOpacity={0.3} />
-                        <stop offset="95%" stopColor="#6366f1" stopOpacity={0} />
+                        <stop offset="95%" stopColor="#6366f1" stopOpacity={0}   />
                       </linearGradient>
                       <linearGradient id="targetGradient" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="5%"  stopColor="#10b981" stopOpacity={0.15} />
-                        <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                        <stop offset="95%" stopColor="#10b981" stopOpacity={0}    />
                       </linearGradient>
                     </defs>
                     <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
@@ -196,41 +187,69 @@ export default function RecruiterAnalyticsPage() {
           </Card>
         </motion.div>
 
-        {/* Pipeline Donut — 1/3 width */}
+        {/* Stage Distribution — interactive clickable grid (1/3 width) */}
         <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.25 }}>
-          <PipelineChart
-            data={byStage}
-            loading={dashLoading}
-            title="Pipeline Overview"
-            description="Active candidates by stage"
-          />
+          <Card className="h-full">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-primary" />Pipeline Snapshot
+              </CardTitle>
+              <CardDescription>Candidates at each stage</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {appsLoading ? (
+                <div className="grid grid-cols-3 gap-2">
+                  {Array.from({ length: 9 }).map((_, i) => <Skeleton key={i} className="h-14 rounded-xl" />)}
+                </div>
+              ) : (
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    onClick={() => setStageFilter('all')}
+                    className={`p-2 rounded-xl border text-center transition-all ${stageFilter === 'all' ? 'border-primary bg-primary/5' : 'border-border hover:border-muted-foreground/30'}`}
+                  >
+                    <p className="text-lg font-bold leading-tight" style={{ fontFamily: 'Syne, sans-serif' }}>{allApps.length}</p>
+                    <p className="text-[10px] text-muted-foreground mt-0.5">All</p>
+                  </button>
+                  {PIPELINE_STAGES.filter(s => s !== 'rejected').map(stage => (
+                    <button
+                      key={stage}
+                      onClick={() => setStageFilter(stageFilter === stage ? 'all' : stage)}
+                      className={`p-2 rounded-xl border text-center transition-all ${stageFilter === stage ? 'border-primary bg-primary/5' : 'border-border hover:border-muted-foreground/30'}`}
+                    >
+                      <div className="flex items-center justify-center gap-1 mb-0.5">
+                        <StageDot stage={stage} />
+                        <p className="text-lg font-bold leading-tight" style={{ fontFamily: 'Syne, sans-serif' }}>
+                          {stageCounts[stage] ?? 0}
+                        </p>
+                      </div>
+                      <p className="text-[10px] text-muted-foreground capitalize leading-tight">{stage.replace('_', ' ')}</p>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
         </motion.div>
       </div>
 
-      {/* Charts row 2 */}
+      {/* Row 2: Recruitment Funnel + Time to Hire Trend */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Recruitment Funnel */}
+
+        {/* Recruitment Funnel — horizontal bars with conversion % */}
         <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.3 }}>
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="text-base flex items-center gap-2">
                 <BarChart3 className="w-4 h-4 text-primary" />Recruitment Funnel
               </CardTitle>
-              <CardDescription>Candidates at each pipeline stage</CardDescription>
+              <CardDescription>Drop-off at each pipeline stage</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
               {funnelLoading || dashLoading ? (
-                <div className="space-y-2">
-                  {[1, 2, 3, 4, 5].map(i => <Skeleton key={i} className="h-6 w-full" />)}
-                </div>
+                <div className="space-y-2">{[1,2,3,4,5].map(i => <Skeleton key={i} className="h-6 w-full" />)}</div>
               ) : (
                 FUNNEL_ORDER.map(stage => (
-                  <FunnelBar
-                    key={stage}
-                    stage={stage}
-                    count={funnelByStage[stage] ?? 0}
-                    max={funnelMax}
-                  />
+                  <FunnelBar key={stage} stage={stage} count={funnelByStage[stage] ?? 0} max={funnelMax} />
                 ))
               )}
             </CardContent>
@@ -257,10 +276,7 @@ export default function RecruiterAnalyticsPage() {
                     <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                     <XAxis dataKey="month" tick={{ fontSize: 11 }} tickLine={false} axisLine={false} />
                     <YAxis tick={{ fontSize: 11 }} tickLine={false} axisLine={false} unit="d" />
-                    <Tooltip
-                      formatter={(v: number) => [`${v} days`, 'Time to Hire']}
-                      contentStyle={{ fontSize: 12, borderRadius: 8 }}
-                    />
+                    <Tooltip formatter={(v: number) => [`${v} days`, 'Time to Hire']} contentStyle={{ fontSize: 12, borderRadius: 8 }} />
                     <Bar dataKey="days" radius={[4, 4, 0, 0]}>
                       {timeToHireTrend.map((_: any, i: number) => (
                         <Cell key={i} fill={BRAND_GRADIENT[i % BRAND_GRADIENT.length]} />
@@ -274,7 +290,7 @@ export default function RecruiterAnalyticsPage() {
         </motion.div>
       </div>
 
-      {/* Pipeline Conversion Table */}
+      {/* Stage Conversion Rates Table */}
       {conversionData.length > 0 && (
         <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.4 }}>
           <Card>
@@ -301,16 +317,11 @@ export default function RecruiterAnalyticsPage() {
                         <td className="py-2.5 capitalize font-medium">{row.stage?.replace('_', ' ')}</td>
                         <td className="py-2.5 text-right text-muted-foreground">{row.count}</td>
                         <td className="py-2.5 text-right">
-                          <Badge variant="outline" className="text-xs">
-                            {Math.round((row.rate ?? 0) * 100)}%
-                          </Badge>
+                          <Badge variant="outline" className="text-xs">{Math.round((row.rate ?? 0) * 100)}%</Badge>
                         </td>
                         <td className="py-2.5 pl-4 hidden sm:table-cell">
                           <div className="w-32 bg-muted rounded-full h-1.5">
-                            <div
-                              className="h-full rounded-full bg-primary"
-                              style={{ width: `${Math.round((row.rate ?? 0) * 100)}%` }}
-                            />
+                            <div className="h-full rounded-full bg-primary" style={{ width: `${Math.round((row.rate ?? 0) * 100)}%` }} />
                           </div>
                         </td>
                       </tr>
