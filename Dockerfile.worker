@@ -65,7 +65,11 @@ ENV PATH="/app/.venv/bin:$PATH" \
 
 COPY --from=builder --chown=django:django /app /app
 
-RUN mkdir -p /tmp/huggingface /app/logs
+# Both directories are created by root here (not in the builder), so they
+# won't appear in the COPY above.  Explicitly hand ownership to django so the
+# process can write logs and download model files at runtime.
+RUN mkdir -p /tmp/huggingface /app/logs \
+ && chown -R django:django /tmp/huggingface /app/logs
 
 USER django
 

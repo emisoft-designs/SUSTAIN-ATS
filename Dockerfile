@@ -53,8 +53,11 @@ ENV PATH="/app/.venv/bin:$PATH" \
 # Copy ONLY what is needed
 COPY --from=builder --chown=django:django /app /app
 
-# Create only required writable dirs
-RUN mkdir -p /app/logs /app/staticfiles
+# logs/ and staticfiles/ are not in the builder image, so they're not included
+# in the COPY above.  Create them here and hand ownership to the django user
+# so the process (which runs as django, not root) can write to them at runtime.
+RUN mkdir -p /app/logs /app/staticfiles \
+ && chown -R django:django /app/logs /app/staticfiles
 
 USER django
 
