@@ -107,6 +107,56 @@ class ApplicationStageLog(models.Model):
         ordering = ['-changed_at']
 
 
+class ApplicationVideo(models.Model):
+    """
+    Stage-gated video submission bound to a specific application.
+
+    Domain boundary:
+      This model belongs to the Applications domain because a video submission
+      is an artefact of a specific pipeline stage (VIDEO_INTRO, ASSESSMENT),
+      not a property of the candidate's global profile.  Stage-gate enforcement
+      is the caller's responsibility: uploads should only be permitted when
+      application.stage is VIDEO_INTRO or ASSESSMENT.
+
+      For profile-level documents (resume, cover letter) see
+      apps.candidates.models.CandidateProfile.
+
+    URL pattern:
+      POST  /api/v1/applications/{application_id}/videos/
+      GET   /api/v1/applications/{application_id}/videos/
+    """
+    class VideoType(models.TextChoices):
+        INTRO      = 'intro',      'Self Introduction'
+        ASSESSMENT = 'assessment', 'Assessment Response'
+
+    # Stages that permit video upload — enforced by the view, not the model.
+    ALLOWED_STAGES = {'video_intro', 'assessment'}
+
+    id           = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    application  = models.ForeignKey(
+        Application, on_delete=models.CASCADE, related_name='videos',
+    )
+    video_type   = models.CharField(
+        max_length=20, choices=VideoType.choices, default=VideoType.INTRO,
+    )
+    video_url    = models.URLField()
+    duration_sec = models.PositiveIntegerField(default=0)
+    transcript   = models.TextField(blank=True)
+    ai_score     = models.FloatField(null=True, blank=True)
+    ai_feedback  = models.JSONField(default=dict, blank=True)
+    reviewed     = models.BooleanField(default=False)
+    created_at   = models.DateTimeField(auto_now_add=True)
+    updated_at   = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'application_videos'
+        ordering = ['-created_at']
+        indexes  = [models.Index(fields=['application'])]
+
+    def __str__(self):
+        return f"ApplicationVideo({self.application_id})[{self.video_type}]"
+
+
 class RecruiterApproval(models.Model):
     """
     Recruiter reviews AI-recommended candidates and approves or rejects.

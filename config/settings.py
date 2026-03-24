@@ -382,12 +382,20 @@ CHANNEL_LAYERS = {
 # SameSite=None MUST be paired with Secure=True — browsers reject it otherwise.
 #
 # Production (Cloud Run ↔ Vercel):  COOKIE_SECURE=True  COOKIE_SAMESITE=None
-# Local dev (HTTP localhost):        COOKIE_SECURE=False COOKIE_SAMESITE=Lax
-#   → set these in docker-compose.override.yaml or your local .env
+# Cookie security settings
+# ──────────────────────────────────────────────────────────────────────────────
+# Defaults are intentionally DEV-SAFE (HTTP localhost works out of the box).
+# Production deployments MUST override both values in their .env:
 #
-# IMPORTANT: never hard-code True/None here — it breaks local dev over HTTP.
-COOKIE_SECURE   = os.getenv("COOKIE_SECURE",   "True").lower()  in ("true", "1", "yes")
-COOKIE_SAMESITE = os.getenv("COOKIE_SAMESITE", "None")   # "None" | "Lax" | "Strict"
+#   COOKIE_SECURE=True        ← required for SameSite=None to take effect
+#   COOKIE_SAMESITE=None      ← required for cross-site cookie delivery (BFF proxy / wss://)
+#
+# Why the defaults matter for WebSocket auth:
+#   Browsers refuse to send SameSite=None cookies over plain HTTP (ws://).
+#   With COOKIE_SECURE=False / SameSite=Lax, cookies are sent to localhost:8000
+#   WebSocket upgrades, enabling WS auth during local development.
+COOKIE_SECURE   = os.getenv("COOKIE_SECURE",   "False").lower() in ("true", "1", "yes")
+COOKIE_SAMESITE = os.getenv("COOKIE_SAMESITE", "Lax")    # "None" | "Lax" | "Strict"
 
 # None   = cookie scoped to current domain only  (e.g. api.yourdomain.com)
 # ".yourdomain.com" = shared across all subdomains (api + app + www)

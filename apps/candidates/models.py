@@ -163,30 +163,6 @@ class CandidateLanguage(BaseModel):
         unique_together = ('candidate', 'language')
 
 
-class CandidateVideo(BaseModel):
-    """Self-introduction video uploaded by candidate."""
-    class VideoType(models.TextChoices):
-        INTRO      = 'intro',      'Self Introduction'
-        ASSESSMENT = 'assessment', 'Assessment Response'
-
-    candidate    = models.ForeignKey(CandidateProfile, on_delete=models.CASCADE, related_name='videos')
-    application  = models.ForeignKey(
-        'applications.Application', on_delete=models.CASCADE,
-        related_name='candidate_videos', null=True, blank=True,
-    )
-    video_type   = models.CharField(max_length=20, choices=VideoType.choices, default=VideoType.INTRO)
-    video_url    = models.URLField()
-    duration_sec = models.PositiveIntegerField(default=0)
-    transcript   = models.TextField(blank=True)
-    ai_score     = models.FloatField(null=True, blank=True)
-    ai_feedback  = models.JSONField(default=dict, blank=True)
-    reviewed     = models.BooleanField(default=False)
-    
-    class Meta:
-        db_table = 'candidate_videos'
-        ordering = ['-created_at']
-
-
 # ─────────────────────────────────────────────────────────────────────────────
 # Background-check models
 # ─────────────────────────────────────────────────────────────────────────────

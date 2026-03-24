@@ -6,7 +6,7 @@ from rest_framework.routers import DefaultRouter
 from .views import (
     CandidateProfileViewSet, CandidateSkillViewSet, WorkExperienceViewSet,
     EducationViewSet, ProjectViewSet, CertificationViewSet,
-    CandidateLanguageViewSet, CandidateVideoViewSet,
+    CandidateLanguageViewSet,
     CandidateVerificationViewSet, MyVerificationView,
     DocumentUploadView, CVGenerateView, GenerateBioView,
 )
@@ -21,7 +21,6 @@ router.register(r'education',      EducationViewSet,             basename='candi
 router.register(r'projects',       ProjectViewSet,               basename='candidate-project')
 router.register(r'certifications', CertificationViewSet,         basename='candidate-certification')
 router.register(r'languages',      CandidateLanguageViewSet,     basename='candidate-language')
-router.register(r'videos',         CandidateVideoViewSet,        basename='candidate-video')
 router.register(r'verifications',  CandidateVerificationViewSet, basename='candidate-verification')
 
 urlpatterns = [

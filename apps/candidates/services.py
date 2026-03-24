@@ -245,26 +245,46 @@ def delete_candidate_document(user, doc_type: str) -> None:
 # AI bio generation
 # ─────────────────────────────────────────────────────────────────────────────
 
+class InsufficientProfileDataError(ValueError):
+    """
+    Raised when the candidate profile has too little data to generate a
+    meaningful bio.  Views catch this to return a 400 with actionable guidance
+    rather than a generic 500.
+    """
+
+
 def generate_professional_bio(profile) -> str:
     """
     Generate a professional summary / bio for a candidate using the
     configured LLM (settings.LLM_MODEL, e.g. "google_genai:gemini-2.5-flash").
 
     Returns the generated bio string.
-    Raises on LLM failure so the view can return a clean error response.
+    Raises InsufficientProfileDataError when the profile lacks enough content
+    (caller should return HTTP 400 with guidance, not 500).
+    Raises on LLM failures so the view can return a clean error response.
 
     The profile should have related skills, experiences, education, etc.
     pre-fetched by the caller for efficiency, but will fall back to lazy
     loading if not.
     """
+    import os
     from django.conf import settings
 
-    # Build a structured summary of the profile to feed the LLM
+    # Ensure the API key is available to LangChain even in Celery worker processes
+    # that may have started before Django settings were fully loaded.
+    if settings.GOOGLE_API_KEY and not os.environ.get('GOOGLE_API_KEY'):
+        os.environ['GOOGLE_API_KEY'] = settings.GOOGLE_API_KEY
+
+    # ── Build a structured profile summary for the LLM ────────────────────────
     parts = []
 
-    name = profile.user.get_full_name()
-    if name:
-        parts.append(f"Name: {name}")
+    name  = profile.user.get_full_name()
+    email = profile.user.email
+    # Always include at least the email so new profiles can still get a starter bio.
+    identifier = name or email
+    if identifier:
+        parts.append(f"Name: {identifier}")
+
     if profile.headline:
         parts.append(f"Headline: {profile.headline}")
     if profile.location:
@@ -299,8 +319,21 @@ def generate_professional_bio(profile) -> str:
         cert_list = ', '.join(f"{c.name} ({c.issuer})" for c in certifications)
         parts.append(f"Certifications: {cert_list}")
 
-    if not parts:
-        raise ValueError("Profile has insufficient data to generate a bio.")
+    # Require at least the identifier plus one meaningful piece of information
+    # (headline, skills, experience, education) so the LLM has something to work with.
+    has_substance = (
+        profile.headline
+        or skills
+        or experiences
+        or education
+        or certifications
+        or profile.total_experience_years
+    )
+    if not identifier or not has_substance:
+        raise InsufficientProfileDataError(
+            "Your profile needs at least a headline, a skill, or one work/education "
+            "entry before a bio can be generated. Please complete your profile first."
+        )
 
     profile_summary = "\n".join(parts)
 
@@ -321,7 +354,11 @@ Write a compelling 3-4 sentence professional summary in first person.
         from langchain.chat_models import init_chat_model
         from langchain_core.messages import HumanMessage
 
-        llm    = init_chat_model(settings.LLM_MODEL, temperature=0.7)
+        llm    = init_chat_model(
+            settings.LLM_MODEL,
+            temperature=0.7,
+            google_api_key=settings.GOOGLE_API_KEY or None,
+        )
         result = llm.invoke([HumanMessage(content=prompt)])
 
         bio = result.content.strip() if hasattr(result, 'content') else str(result).strip()
@@ -329,6 +366,8 @@ Write a compelling 3-4 sentence professional summary in first person.
             raise ValueError("LLM returned empty bio.")
         return bio
 
+    except InsufficientProfileDataError:
+        raise  # let the view handle it cleanly
     except Exception as exc:
         logger.error(f"generate_professional_bio failed for profile {profile.id}: {exc}", exc_info=True)
         raise

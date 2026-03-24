@@ -6,6 +6,196 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.0] — 2026-03-24
+
+### Features & Bug Fixes — ApplicationVideo Migration, LLM Pipeline Hardening, WebSocket Auth Fix
+
+---
+
+#### `apps/applications/models.py`
+
+##### Added — `ApplicationVideo`
+- New model `ApplicationVideo` replacing `CandidateVideo`. Videos are now
+  scoped to a specific application rather than a candidate's profile, enabling
+  proper stage-gated submission enforcement.
+- Fields: `application` (FK → `Application`), `video_type` (`intro` / `assessment`),
+  `video_url`, `duration_sec`, `transcript`, `ai_score`, `ai_feedback` (JSON),
+  `reviewed`, `created_at`, `updated_at`.
+- Class-level constant `ALLOWED_STAGES = {'video_intro', 'assessment'}` — used
+  by the viewset to enforce stage-gate rules at the API layer.
+- Stale docstring reference to `CandidateVideo` removed.
+
+---
+
+#### `apps/applications/serializers.py`
+
+##### Added — `ApplicationVideoSerializer`
+- `ModelSerializer` for `ApplicationVideo`.
+- `read_only_fields`: `id`, `application`, `transcript`, `ai_score`,
+  `ai_feedback`, `reviewed`, `created_at`, `updated_at` — clients may only
+  supply `video_type`, `video_url`, and `duration_sec` on create.
+
+---
+
+#### `apps/applications/views.py`
+
+##### Added — `ApplicationVideoViewSet`
+- List and create video submissions for a specific application.
+- **Stage-gate**: `create()` rejects submissions if
+  `application.stage not in ApplicationVideo.ALLOWED_STAGES` with
+  `HTTP 400` and a descriptive message.
+- **Ownership guard**: raises `HTTP 403` if the authenticated user does not
+  own the application.
+- Accepts `multipart/form-data` and `application/json` via
+  `MultiPartParser` + `FormParser`.
+- Read-only HTTP methods only (`GET`, `POST`); no `PUT`/`PATCH`/`DELETE`.
+
+---
+
+#### `apps/applications/urls.py`
+
+##### Added — nested video routes (manual, no `drf-nested-routers`)
+- `GET  /applications/<uuid:application_pk>/videos/`       → list
+- `POST /applications/<uuid:application_pk>/videos/`       → create
+- `GET  /applications/<uuid:application_pk>/videos/<pk>/`  → retrieve
+
+---
+
+#### `apps/candidates/models.py`
+
+##### Removed — `CandidateVideo`
+- Model deleted. All video submissions are now handled via `ApplicationVideo`
+  in the `applications` domain.
+
+##### Database migrations
+- `apps/candidates/migrations/0005_delete_candidatevideo.py` — auto-generated;
+  removes the `candidates_candidatevideo` table.
+- `apps/applications/migrations/0003_applicationvideo.py` — auto-generated;
+  creates the `applications_applicationvideo` table.
+
+---
+
+#### `apps/candidates/admin.py`
+
+##### Removed — `CandidateVideoAdmin`
+- `CandidateVideo` import and `CandidateVideoAdmin` class deleted. No
+  replacement needed; video review will be surfaced in the `applications` admin.
+
+---
+
+#### `apps/candidates/urls.py`
+
+##### Removed — `CandidateVideoViewSet` route
+- `router.register(r'videos', CandidateVideoViewSet, basename='candidate-video')`
+  removed. `CandidateVideoViewSet` import removed.
+
+---
+
+#### `apps/candidates/serializers.py`
+
+##### Removed — `CandidateVideoSerializer`
+- Serializer deleted alongside the model it described.
+
+---
+
+#### `apps/interviews/tasks.py`
+
+##### Changed — `review_candidate_video`
+- Updated to use `ApplicationVideo` (imported from `apps.applications.models`)
+  instead of the deleted `CandidateVideo`.
+- `select_related` chain updated: `application__candidate` (was `candidate`).
+
+---
+
+#### `apps/candidates/services.py`
+
+##### Added — `InsufficientProfileDataError`
+- New `ValueError` subclass used as a sentinel when `generate_professional_bio`
+  is called on a profile with too little data to produce a meaningful summary.
+  Views catch this specifically to return `HTTP 400` (not `HTTP 500`).
+
+##### Changed — `generate_professional_bio`
+- **GOOGLE_API_KEY propagation fix**: explicitly writes
+  `os.environ['GOOGLE_API_KEY'] = settings.GOOGLE_API_KEY` when the key is
+  present in Django settings but absent from the worker environment. Celery
+  workers may start before `load_dotenv()` runs, causing the key to be missing
+  from `os.environ` even when configured.
+- **`google_api_key=` kwarg**: passed explicitly to `init_chat_model(...)` so
+  the key is available even if the env-var guard above is bypassed (e.g. in
+  forked subprocesses).
+- **Lowered identity threshold**: `email` is now sufficient as a fallback
+  identifier; the function no longer raises on name-only profiles.
+- **Profile substance check**: raises `InsufficientProfileDataError` when the
+  profile has no headline, skills, experience, education, or certifications —
+  giving the user an actionable 400 message instead of a nonsensical generated bio.
+
+---
+
+#### `apps/candidates/views.py`
+
+##### Changed — bio generation endpoints
+- Both `CandidateProfileViewSet.generate_bio` action and `GenerateBioView.post`
+  now import and catch `InsufficientProfileDataError` → `HTTP 400` with the
+  exception message surfaced directly to the client.
+- Previously caught only `ValueError` generically, masking the error type and
+  always returning `HTTP 500`.
+
+---
+
+#### `apps/candidates/tasks.py`
+
+##### Changed — `_extract_cv_with_llm` and `_build_harmonized_cv_html`
+- Same `GOOGLE_API_KEY` env-var guard and `google_api_key=` kwarg fix applied
+  as in `services.py` — ensures LLM calls inside Celery workers succeed
+  regardless of when `load_dotenv()` was called.
+
+##### Added — `_notify_cv_failure(user_id, reason)`
+- Helper that fires two notifications when CV processing fails:
+  1. `cv_processing_failed` in-app notification to the candidate (priority=`high`).
+  2. `system_notice` notification to all `recruiter`-role users via
+     `NotificationService.send_to_role`.
+- Called on both empty-extraction and exception failure paths so failures are
+  never silent.
+
+##### Changed — `_cv_progress`
+- Now returns `bool` (`True` = delivered, `False` = channel layer unavailable).
+- Logs a `WARNING` when `get_channel_layer()` returns `None` (e.g. `CHANNEL_LAYERS`
+  not configured or Redis unreachable) rather than raising.
+
+##### Added — success notification
+- After CV processing completes successfully, sends a `cv_processing_complete`
+  in-app notification to the candidate so they know their profile has been updated.
+
+---
+
+#### `apps/candidates/consumers.py`
+
+##### Changed — `CVProcessingConsumer._authenticate`
+- `ACCESS_TOKEN_COOKIE` name is now read from `settings` with
+  `getattr(settings, 'ACCESS_TOKEN_COOKIE', 'access_token')` — stays in sync
+  with the setting without hardcoding.
+- Added detailed failure-path logging: distinguishes "no token found",
+  "auth returned None", and "unexpected exception" with separate log messages
+  and guidance for the dev-HTTP case.
+
+---
+
+#### `config/settings.py`
+
+##### Fixed — `COOKIE_SECURE` and `COOKIE_SAMESITE` defaults (WebSocket auth)
+- **Breaking change for production** — defaults changed from
+  `COOKIE_SECURE=True` / `COOKIE_SAMESITE=None` to
+  `COOKIE_SECURE=False` / `COOKIE_SAMESITE=Lax`.
+- Root cause: cookies set with `SameSite=None; Secure` are not transmitted
+  by browsers over plain HTTP (`ws://localhost`). This caused the
+  `CVProcessingConsumer` to close every WebSocket connection with code `4001`
+  (auth failed — no cookie) in local development, producing the
+  "Progress tracking disconnected" message on every CV upload.
+- **Production deployments must now explicitly set** `COOKIE_SECURE=True` and
+  `COOKIE_SAMESITE=None` in their `.env` file.
+
+---
+
 ## [2.2.1] — 2026-03-24
 
 ### Security — `session_exp` Cookie for Proactive Token Refresh

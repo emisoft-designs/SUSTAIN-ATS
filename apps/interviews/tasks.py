@@ -139,9 +139,9 @@ def review_candidate_video(self, video_id: str):
     try:
         from langchain_core.messages import HumanMessage
         from langchain_core.output_parsers import JsonOutputParser
-        from apps.candidates.models import CandidateVideo
+        from apps.applications.models import ApplicationVideo
 
-        video = CandidateVideo.objects.select_related('candidate__user').get(id=video_id)
+        video = ApplicationVideo.objects.select_related('application__candidate').get(id=video_id)
 
         if not video.transcript:
             logger.warning(f"No transcript for video {video_id}; skipping review.")

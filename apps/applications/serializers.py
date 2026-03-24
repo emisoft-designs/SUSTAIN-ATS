@@ -3,7 +3,7 @@ apps/applications/serializers.py
 """
 from rest_framework import serializers
 from django.utils import timezone
-from .models import Application, ApplicationStageLog, RecruiterApproval
+from .models import Application, ApplicationStageLog, ApplicationVideo, RecruiterApproval
 
 
 class ApplicationStageLogSerializer(serializers.ModelSerializer):
@@ -78,3 +78,17 @@ class RecruiterApprovalSerializer(serializers.ModelSerializer):
 class RecruiterDecisionSerializer(serializers.Serializer):
     decision = serializers.ChoiceField(choices=RecruiterApproval.Decision.choices)
     notes    = serializers.CharField(required=False, allow_blank=True)
+
+
+class ApplicationVideoSerializer(serializers.ModelSerializer):
+    class Meta:
+        model  = ApplicationVideo
+        fields = [
+            'id', 'application', 'video_type', 'video_url',
+            'duration_sec', 'transcript', 'ai_score', 'ai_feedback',
+            'reviewed', 'created_at', 'updated_at',
+        ]
+        read_only_fields = [
+            'id', 'application', 'transcript', 'ai_score', 'ai_feedback',
+            'reviewed', 'created_at', 'updated_at',
+        ]

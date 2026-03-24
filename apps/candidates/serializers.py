@@ -4,7 +4,7 @@ apps/candidates/serializers.py
 from rest_framework import serializers
 from .models import (
     CandidateProfile, Skill, CandidateSkill, WorkExperience,
-    Education, Project, Certification, CandidateLanguage, CandidateVideo,
+    Education, Project, Certification, CandidateLanguage,
     CandidateVerification, VerificationCheckLog,
 )
 
@@ -100,17 +100,6 @@ class CandidateLanguageSerializer(serializers.ModelSerializer):
         fields = ['id', 'language', 'proficiency']
 
 
-class CandidateVideoSerializer(serializers.ModelSerializer):
-    class Meta:
-        model  = CandidateVideo
-        fields = [
-            'id', 'application', 'video_type', 'video_url',
-            'duration_sec', 'transcript', 'ai_score', 'ai_feedback',
-            'reviewed', 'created_at',
-        ]
-        read_only_fields = ['ai_score', 'ai_feedback', 'reviewed', 'transcript', 'created_at']
-
-
 class CandidateProfileSerializer(serializers.ModelSerializer):
     skills         = CandidateSkillSerializer(many=True, read_only=True)
     experiences    = WorkExperienceSerializer(many=True, read_only=True)
@@ -118,7 +107,6 @@ class CandidateProfileSerializer(serializers.ModelSerializer):
     projects       = ProjectSerializer(many=True, read_only=True)
     certifications = CertificationSerializer(many=True, read_only=True)
     languages      = CandidateLanguageSerializer(many=True, read_only=True)
-    videos         = CandidateVideoSerializer(many=True, read_only=True)
     full_name      = serializers.CharField(source='user.get_full_name', read_only=True)
     email          = serializers.EmailField(source='user.email', read_only=True)
 
@@ -134,7 +122,7 @@ class CandidateProfileSerializer(serializers.ModelSerializer):
             'total_experience_years', 'resume_url', 'cover_letter_url', 'harmonized_cv_url',
             'is_open_to_work', 'notice_period_days', 'profile_completed',
             'skills', 'experiences', 'education', 'projects',
-            'certifications', 'languages', 'videos',
+            'certifications', 'languages',
             'verification_status',
             'created_at', 'updated_at',
         ]

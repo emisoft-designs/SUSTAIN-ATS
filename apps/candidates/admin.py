@@ -4,7 +4,7 @@ apps/candidates/admin.py
 from django.contrib import admin
 from .models import (
     CandidateProfile, Skill, CandidateSkill, WorkExperience,
-    Education, Project, Certification, CandidateLanguage, CandidateVideo,
+    Education, Project, Certification, CandidateLanguage,
     CandidateVerification, VerificationCheckLog,
 )
 
@@ -37,13 +37,6 @@ class CandidateProfileAdmin(admin.ModelAdmin):
 class SkillAdmin(admin.ModelAdmin):
     list_display  = ['name']
     search_fields = ['name']
-
-
-@admin.register(CandidateVideo)
-class CandidateVideoAdmin(admin.ModelAdmin):
-    list_display    = ['candidate', 'video_type', 'duration_sec', 'reviewed', 'ai_score', 'created_at']
-    list_filter     = ['video_type', 'reviewed']
-    readonly_fields = ['ai_score', 'ai_feedback', 'transcript']
 
 
 # ─── Verification ─────────────────────────────────────────────────────────────

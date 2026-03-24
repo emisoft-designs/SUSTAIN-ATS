@@ -21,10 +21,12 @@ from rest_framework.permissions import IsAuthenticated
 from core.mixins import ActionResponseMixin, LoggingMixin
 from core.permissions import IsCandidate, IsRecruiterOrAdmin, IsInternalStaff, IsApplicationJobOwner
 from core.exceptions import InvalidStageTransitionError
-from .models import Application, RecruiterApproval
+from rest_framework.parsers import MultiPartParser, FormParser
+from .models import Application, ApplicationVideo, RecruiterApproval
 from .serializers import (
     ApplicationSerializer, ApplicationCreateSerializer,
     StageAdvanceSerializer, RecruiterApprovalSerializer, RecruiterDecisionSerializer,
+    ApplicationVideoSerializer,
 )
 from .services import ApplicationService
 
@@ -336,3 +338,61 @@ class ApplicationViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelViewSe
         application.save(update_fields=['status', 'updated_at'])
         logger.info(f"Application {pk} withdrawn by candidate {request.user.id}")
         return self.success_response(message='Application withdrawn.')
+
+
+# ── Application video submissions ─────────────────────────────────────────────
+
+class ApplicationVideoViewSet(ActionResponseMixin, viewsets.ModelViewSet):
+    """
+    POST   /api/v1/applications/{application_pk}/videos/
+    GET    /api/v1/applications/{application_pk}/videos/
+    GET    /api/v1/applications/{application_pk}/videos/{id}/
+
+    Stage gate: uploads are only permitted when the application is in
+    VIDEO_INTRO or ASSESSMENT stage.  Other actors (internal staff, admins)
+    may read but not upload.
+    """
+    serializer_class   = ApplicationVideoSerializer
+    permission_classes = [IsAuthenticated]
+    parser_classes     = [MultiPartParser, FormParser]
+    http_method_names  = ['get', 'post', 'head', 'options']
+
+    def _get_application(self):
+        return Application.objects.get(
+            pk=self.kwargs['application_pk'],
+        )
+
+    def get_queryset(self):
+        return ApplicationVideo.objects.filter(
+            application_id=self.kwargs['application_pk'],
+        ).order_by('-created_at')
+
+    def create(self, request, *args, **kwargs):
+        try:
+            application = self._get_application()
+        except Application.DoesNotExist:
+            return self.error_response('Application not found.', status_code=404)
+
+        # Only the owning candidate may submit videos.
+        if application.candidate != request.user:
+            return self.error_response(
+                'You can only submit videos for your own applications.',
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        # Enforce stage gate.
+        if application.stage not in ApplicationVideo.ALLOWED_STAGES:
+            return self.error_response(
+                f"Video submissions are only accepted at the "
+                f"{ApplicationVideo.ALLOWED_STAGES} stages. "
+                f"Current stage: '{application.stage}'.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save(application=application)
+        return self.success_response(
+            data=serializer.data,
+            message='Video submitted successfully.',
+        )

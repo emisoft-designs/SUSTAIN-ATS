@@ -20,17 +20,17 @@ from rest_framework.parsers import MultiPartParser, FormParser
 from core.mixins import ActionResponseMixin, LoggingMixin
 from core.permissions import IsInternalStaff, IsCandidate
 
-from .services import BucketNotFoundError
+from .services import BucketNotFoundError, InsufficientProfileDataError
 from .models import (
     CandidateProfile, CandidateSkill, WorkExperience, Education,
-    Project, Certification, CandidateLanguage, CandidateVideo,
+    Project, Certification, CandidateLanguage,
     CandidateVerification,
 )
 from .serializers import (
     CandidateProfileSerializer, CandidateProfileSummarySerializer,
     CandidateSkillSerializer, WorkExperienceSerializer,
     EducationSerializer, ProjectSerializer, CertificationSerializer,
-    CandidateLanguageSerializer, CandidateVideoSerializer,
+    CandidateLanguageSerializer,
     CandidateVerificationSerializer, CandidateVerificationSummarySerializer,
 )
 
@@ -94,9 +94,11 @@ class CandidateProfileViewSet(LoggingMixin, ActionResponseMixin, viewsets.ModelV
         try:
             bio = generate_professional_bio(profile)
             return self.success_response(data={'bio': bio})
+        except InsufficientProfileDataError as exc:
+            return self.error_response(str(exc), status_code=status.HTTP_400_BAD_REQUEST)
         except Exception as exc:
             logger.error(f"Bio generation failed: {exc}", exc_info=True)
-            return self.error_response("Bio generation failed.")
+            return self.error_response("Bio generation failed. Please try again.")
 
 
 # ── Sub-profile resources ─────────────────────────────────────────────────────
@@ -163,11 +165,6 @@ class CandidateLanguageViewSet(_OwnedSubResourceMixin, ActionResponseMixin, view
     # FIX: explicit ordering — this was the model named in the warning log
     queryset         = CandidateLanguage.objects.order_by('language')
     serializer_class = CandidateLanguageSerializer
-
-
-class CandidateVideoViewSet(_OwnedSubResourceMixin, ActionResponseMixin, viewsets.ModelViewSet):
-    queryset         = CandidateVideo.objects.order_by('-created_at')
-    serializer_class = CandidateVideoSerializer
 
 
 # ── Document upload ───────────────────────────────────────────────────────────
@@ -291,6 +288,8 @@ class GenerateBioView(ActionResponseMixin, APIView):
             from .services import generate_professional_bio
             bio = generate_professional_bio(profile)
             return self.success_response(data={'bio': bio})
+        except InsufficientProfileDataError as exc:
+            return self.error_response(str(exc), status_code=status.HTTP_400_BAD_REQUEST)
         except Exception as exc:
             logger.error(f"Bio generation failed: {exc}", exc_info=True)
             return self.error_response("Bio generation failed. Please try again.")

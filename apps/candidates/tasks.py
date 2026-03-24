@@ -254,6 +254,14 @@ def process_cv_with_llm(self, user_id: str, file_url: str):
             _cv_progress(user_id, 0, 'error',
                          'Could not extract data from your CV. '
                          'Please ensure it is a readable PDF or DOCX file.')
+            _notify_cv_failure(
+                user_id,
+                reason=(
+                    'We could not read your CV. '
+                    'Please ensure it is a standard PDF or DOCX file (not a scanned image). '
+                    'You can re-upload from your profile page.'
+                ),
+            )
             return
 
         _cv_progress(user_id, 65, 'populating', 'Updating your profile...')
@@ -279,6 +287,22 @@ def process_cv_with_llm(self, user_id: str, file_url: str):
         _cv_progress(user_id, 100, 'complete',
                      'Profile updated from your CV! Review and refine the imported information.')
 
+        # Notify the candidate that their profile has been updated.
+        try:
+            from apps.notifications.tasks import send_notification
+            send_notification.delay(
+                user_id=user_id,
+                notification_type='profile_updated',
+                title='CV Processed Successfully',
+                message=(
+                    'Your CV has been analysed and your profile has been updated. '
+                    'Review the imported information and make any corrections.'
+                ),
+                data={'file_url': file_url},
+            )
+        except Exception as notify_exc:
+            logger.warning(f"process_cv_with_llm: success notification failed: {notify_exc}")
+
         logger.info(f"process_cv_with_llm: completed for user {user_id}")
 
     except Exception as exc:
@@ -287,18 +311,34 @@ def process_cv_with_llm(self, user_id: str, file_url: str):
         )
         _cv_progress(user_id, 0, 'error',
                      'Processing failed. Please try uploading your CV again.')
+        _notify_cv_failure(
+            user_id,
+            reason=(
+                'CV processing encountered an unexpected error. '
+                'Your uploaded file is safe — please try again from your profile page. '
+                'If the problem persists, contact support.'
+            ),
+        )
         self.retry(exc=exc)
 
 
 # ── WebSocket progress helper ─────────────────────────────────────────────────
 
-def _cv_progress(user_id: str, progress: int, step: str, message: str):
-    """Push a progress event to the user's CV processing WebSocket group."""
+def _cv_progress(user_id: str, progress: int, step: str, message: str) -> bool:
+    """
+    Push a progress event to the user's CV processing WebSocket group.
+    Returns True if the message was delivered, False if the channel layer
+    was unavailable (so the caller can decide to fall back to a notification).
+    """
     try:
         from channels.layers import get_channel_layer
         from asgiref.sync import async_to_sync
 
         channel_layer = get_channel_layer()
+        if channel_layer is None:
+            logger.warning("_cv_progress: channel layer is None — CHANNEL_LAYERS not configured.")
+            return False
+
         async_to_sync(channel_layer.group_send)(
             f'cv_processing_{user_id}',
             {
@@ -310,8 +350,43 @@ def _cv_progress(user_id: str, progress: int, step: str, message: str):
                 },
             },
         )
+        return True
     except Exception as exc:
         logger.warning(f"_cv_progress: failed to push WS event: {exc}")
+        return False
+
+
+def _notify_cv_failure(user_id: str, reason: str) -> None:
+    """
+    Send a persistent in-app notification to the candidate when CV processing
+    fails.  This is the fallback for when the WebSocket is unavailable or the
+    user is no longer connected.
+
+    Also notifies an admin so the failure is visible in the staff dashboard.
+    """
+    try:
+        from apps.notifications.tasks import send_notification
+        from apps.notifications.services import NotificationService
+
+        send_notification.delay(
+            user_id=user_id,
+            notification_type='cv_processing_failed',
+            title='CV Processing Failed',
+            message=reason,
+            priority='high',
+        )
+
+        # Alert internal staff so they can follow up if needed.
+        NotificationService.send_to_role(
+            role='recruiter',
+            notification_type='system_notice',
+            title='CV Processing Error',
+            message=f'CV processing failed for candidate (user_id={user_id}). Reason: {reason}',
+            data={'candidate_id': user_id},
+            priority='normal',
+        )
+    except Exception as exc:
+        logger.warning(f"_notify_cv_failure: notification delivery failed: {exc}")
 
 
 # ── CV text extraction ────────────────────────────────────────────────────────
@@ -407,31 +482,138 @@ def _build_current_profile_state(profile) -> str:
     return '\n'.join(lines) if lines else '(no existing profile data)'
 
 
+# ── CV extraction schema (Pydantic) ──────────────────────────────────────────
+#
+# Canonical output contract for the LLM CV extraction call.
+#
+# Two uses:
+#   1. llm.with_structured_output(CVExtractionResult)
+#      The model's native JSON/function-call mode enforces the schema before
+#      the response even reaches Python — no post-hoc JSON parsing needed.
+#
+#   2. CVExtractionResult.model_validate(parsed_dict)
+#      Fallback validation when structured output is unavailable, ensuring
+#      that malformed free-form JSON never propagates into _populate_profile_from_cv.
+#
+# Field names and types mirror the CandidateProfile family of Django models so
+# that _populate_profile_from_cv() can consume model_dump() without translation.
+#
+# Imported here rather than inside the function so LangChain's reflection-based
+# schema extraction (used by with_structured_output) works correctly at call time.
+
+from typing import Optional, List as _List
+from pydantic import BaseModel as _PydanticSchema, Field as _PydanticField
+
+
+class _SkillExtract(_PydanticSchema):
+    skill_name: str
+    level: str = 'intermediate'       # beginner | intermediate | advanced | expert
+    years_experience: int = 0
+
+
+class _ExperienceExtract(_PydanticSchema):
+    title: str
+    company: str
+    location: str = ''
+    start_date: str = '2000-01-01'    # YYYY-MM-DD; year-only → YYYY-01-01
+    end_date: Optional[str] = None
+    current: bool = False
+    description: str = ''
+
+
+class _EducationExtract(_PydanticSchema):
+    school: str
+    degree: str
+    field_of_study: str = ''
+    start_year: int = 2000
+    end_year: Optional[int] = None
+    description: str = ''
+
+
+class _CertificationExtract(_PydanticSchema):
+    name: str
+    issuer: str = ''
+    year: Optional[int] = None
+
+
+class _LanguageExtract(_PydanticSchema):
+    language: str
+    proficiency: str = 'intermediate'  # native | fluent | advanced | intermediate | basic
+
+
+class _ProfileScalarsExtract(_PydanticSchema):
+    headline: Optional[str] = None
+    bio: Optional[str] = None
+    phone: Optional[str] = None
+    location: Optional[str] = None
+    website: Optional[str] = None
+    github: Optional[str] = None
+    linkedin: Optional[str] = None
+
+
+class CVExtractionResult(_PydanticSchema):
+    """
+    Complete output envelope for one CV extraction pass.
+
+    model_dump() output is consumed directly by _populate_profile_from_cv():
+      data['profile']        → scalar profile fields (fill-blank-only)
+      data['skills']         → list of skill dicts
+      data['experiences']    → list of work experience dicts
+      data['education']      → list of education dicts
+      data['certifications'] → list of certification dicts
+      data['languages']      → list of language dicts
+    """
+    profile: _ProfileScalarsExtract = _PydanticField(default_factory=_ProfileScalarsExtract)
+    skills: _List[_SkillExtract] = []
+    experiences: _List[_ExperienceExtract] = []
+    education: _List[_EducationExtract] = []
+    certifications: _List[_CertificationExtract] = []
+    languages: _List[_LanguageExtract] = []
+
+
+# ── Shared markdown helper ────────────────────────────────────────────────────
+
+def _strip_markdown_fences(text: str) -> str:
+    """Remove ``` code fences that some models prepend/append despite instructions."""
+    if text.startswith('```'):
+        lines = text.split('\n')
+        inner = lines[1:-1] if lines[-1].strip() == '```' else lines[1:]
+        return '\n'.join(inner)
+    return text
+
+
 # ── LLM extraction ────────────────────────────────────────────────────────────
 
 def _extract_cv_with_llm(file_bytes: bytes, profile) -> dict:
     """
-    Extract structured profile data from a CV document.
+    Extract structured profile data from a CV document and return it as a dict
+    conforming to CVExtractionResult's field layout.
 
-    Steps:
-      1. Parse the file to plain text via PyPDFLoader or Docx2txtLoader.
-      2. Snapshot the candidate's existing profile so the LLM can skip
-         data that is already present and avoid creating duplicates.
-      3. Ask the LLM (settings.LLM_MODEL) to return a JSON patch
-         conforming to the profile schema.
+    Pipeline:
+      1. Parse the file to plain text (PyPDFLoader / Docx2txtLoader).
+      2. Snapshot the candidate's existing profile to prevent duplicate rows.
+      3a. PRIMARY — llm.with_structured_output(CVExtractionResult):
+            The model's native JSON/function-call mode enforces the Pydantic
+            schema before the response reaches Python.  Zero post-hoc parsing.
+      3b. FALLBACK — free-form JSON + CVExtractionResult.model_validate():
+            Used when the model does not support structured output.
+            Strips markdown fences, parses JSON, validates with Pydantic.
+      3c. SELF-CORRECTION — one retry with error feedback:
+            If the free-form output fails validation, the error is sent back to
+            the model with a correction prompt for a single re-attempt.
 
-    Returns an empty dict if text extraction fails (e.g. scanned PDF
-    with no embedded text), so the caller can surface a clear error.
+    Returns {} if text extraction fails (scanned/image PDF) or all parsing
+    attempts fail, so the caller can surface a clear error message.
     """
     import json
     import filetype as ft
-    from langchain_core.messages import HumanMessage
+    from langchain_core.messages import HumanMessage, AIMessage
     from django.conf import settings
 
     kind      = ft.guess(file_bytes)
     mime_type = kind.mime if kind else 'application/pdf'
 
-    # Step 1: extract plain text
+    # Step 1 — plain text
     cv_text = _extract_text_from_cv(file_bytes, mime_type)
     if not cv_text:
         logger.error(
@@ -440,22 +622,10 @@ def _extract_cv_with_llm(file_bytes: bytes, profile) -> dict:
         )
         return {}
 
-    # Step 2: existing profile snapshot
+    # Step 2 — existing profile snapshot
     current_state = _build_current_profile_state(profile)
 
-    # Step 3: build prompt and call LLM
-    schema_example = (
-        '{"profile":{"headline":null,"bio":null,"phone":null,"location":null,'
-        '"website":null,"github":null,"linkedin":null},'
-        '"skills":[{"skill_name":"Python","level":"advanced","years_experience":3}],'
-        '"experiences":[{"title":"Engineer","company":"ACME","location":"Lagos",'
-        '"start_date":"2021-01-01","end_date":null,"current":true,"description":"..."}],'
-        '"education":[{"school":"MIT","degree":"B.Sc Computer Science",'
-        '"field_of_study":"CS","start_year":2017,"end_year":2021,"description":""}],'
-        '"certifications":[{"name":"AWS SAA","issuer":"Amazon","year":2022}],'
-        '"languages":[{"language":"English","proficiency":"native"}]}'
-    )
-
+    # Step 3 — LLM extraction
     prompt = (
         "You are an expert CV parser and profile enrichment specialist.\n\n"
         "EXISTING PROFILE (already populated — do NOT duplicate these):\n"
@@ -465,30 +635,71 @@ def _extract_cv_with_llm(file_bytes: bytes, profile) -> dict:
         "STRICT RULES:\n"
         "- Extract ONLY what is explicitly stated in the CV. Never invent or infer.\n"
         "- Rephrase descriptions professionally but add NO new facts.\n"
-        "- For profile scalar fields already present above: use null unless the CV "
-        "provides clearly more complete information.\n"
-        "- For list items (skills, experiences, education, certifications, languages): "
-        "omit any that already appear in the existing profile lists above.\n"
-        "- Dates: use YYYY-MM-DD. If only a year is given, use YYYY-01-01.\n"
-        "- Include only clearly named technical/professional skills.\n"
-        "- Null for any field not found in the CV.\n\n"
-        "Return ONLY a valid JSON object, NO markdown, matching this schema:\n"
-        + schema_example
+        "- For scalar profile fields already present above: use null unless the CV\n"
+        "  provides clearly more complete information.\n"
+        "- For list items (skills, experiences, education, certifications, languages):\n"
+        "  omit any that already appear in the existing profile lists above.\n"
+        "- Dates: YYYY-MM-DD. Year-only values → YYYY-01-01.\n"
+        "- Set current=true only for roles still ongoing (no end date in the CV).\n"
+        "- Skill level: beginner | intermediate | advanced | expert.\n"
+        "- Language proficiency: native | fluent | advanced | intermediate | basic."
     )
 
     try:
+        import os as _os
+        # Propagate GOOGLE_API_KEY into the process environment so LangChain's
+        # google_genai provider can find it, even inside Celery worker processes
+        # that were started before Django settings were loaded.
+        if settings.GOOGLE_API_KEY and not _os.environ.get('GOOGLE_API_KEY'):
+            _os.environ['GOOGLE_API_KEY'] = settings.GOOGLE_API_KEY
+
         from langchain.chat_models import init_chat_model
+        llm = init_chat_model(
+            settings.LLM_MODEL,
+            temperature=0,
+            google_api_key=settings.GOOGLE_API_KEY or None,
+        )
 
-        llm      = init_chat_model(settings.LLM_MODEL, temperature=0.05)
-        response = llm.invoke([HumanMessage(content=prompt)])
-        raw_text = response.content.strip() if hasattr(response, 'content') else str(response).strip()
+        # ── 3a: Primary — structured output (model-enforced schema) ──────────
+        try:
+            result = llm.with_structured_output(CVExtractionResult).invoke(
+                [HumanMessage(content=prompt)]
+            )
+            return result.model_dump()
+        except Exception as struct_exc:
+            logger.warning(
+                f"_extract_cv_with_llm: structured output unavailable "
+                f"({type(struct_exc).__name__}: {struct_exc}); "
+                "falling back to free-form JSON."
+            )
 
-        # Strip any markdown fences the model may add despite instructions
-        if raw_text.startswith('```'):
-            lines    = raw_text.split('\n')
-            raw_text = '\n'.join(lines[1:-1] if lines[-1].strip() == '```' else lines[1:])
+        # ── 3b: Fallback — free-form JSON + Pydantic validation ──────────────
+        raw = llm.invoke([HumanMessage(content=prompt)]).content.strip()
+        raw = _strip_markdown_fences(raw)
 
-        return json.loads(raw_text)
+        try:
+            return CVExtractionResult.model_validate(json.loads(raw)).model_dump()
+        except Exception as parse_err:
+            logger.warning(
+                f"_extract_cv_with_llm: free-form parse failed "
+                f"({type(parse_err).__name__}: {parse_err}); "
+                "sending self-correction prompt."
+            )
+
+        # ── 3c: Self-correction — one retry with error feedback ───────────────
+        correction = (
+            f"Your previous output failed validation with this error:\n{parse_err}\n\n"
+            "Return ONLY a valid JSON object matching the required structure. "
+            "No markdown fences, no extra keys, no explanation."
+        )
+        raw2 = llm.invoke([
+            HumanMessage(content=prompt),
+            AIMessage(content=raw),
+            HumanMessage(content=correction),
+        ]).content.strip()
+        return CVExtractionResult.model_validate(
+            json.loads(_strip_markdown_fences(raw2))
+        ).model_dump()
 
     except Exception as exc:
         logger.error(f"_extract_cv_with_llm failed: {exc}", exc_info=True)
@@ -765,17 +976,22 @@ Languages: {lang_str}
 """
 
     try:
+        import os as _os
+        if settings.GOOGLE_API_KEY and not _os.environ.get('GOOGLE_API_KEY'):
+            _os.environ['GOOGLE_API_KEY'] = settings.GOOGLE_API_KEY
+
         from langchain.chat_models import init_chat_model
         from langchain_core.messages import HumanMessage
 
-        llm      = init_chat_model(settings.LLM_MODEL, temperature=0.3)
+        llm      = init_chat_model(
+            settings.LLM_MODEL,
+            temperature=0.3,
+            google_api_key=settings.GOOGLE_API_KEY or None,
+        )
         result   = llm.invoke([HumanMessage(content=prompt)])
         raw_html = result.content.strip() if hasattr(result, 'content') else str(result).strip()
 
-        # Strip markdown fences if the model wraps it
-        if raw_html.startswith('```'):
-            lines    = raw_html.split('\n')
-            raw_html = '\n'.join(lines[1:-1] if lines[-1].strip() == '```' else lines[1:])
+        raw_html = _strip_markdown_fences(raw_html)
 
         if raw_html.lower().startswith('<!doctype') or raw_html.lower().startswith('<html'):
             return raw_html
