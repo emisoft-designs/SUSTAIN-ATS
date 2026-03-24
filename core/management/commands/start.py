@@ -197,6 +197,7 @@ class Command(BaseCommand):
         proc = subprocess.run([
             'celery', '-A', 'config.celery', 'beat',
             '--loglevel=info',
+            '--schedule', '/tmp/celerybeat-schedule',
         ])
         sys.exit(proc.returncode)
 

@@ -35,9 +35,17 @@ services:
       COOKIE_SAMESITE: "Lax"
       # Skip redundant startup commands (migrate/collectstatic run automatically in dev mode)
       SKIP_STARTUP_COMMANDS: "False"
+      # Use local Redis service instead of Upstash (avoids DNS failures and db-index limits)
+      REDIS_URL: "redis://redis:6379"
 
   celery:
     volumes:
       - .:/app
       - /app/.venv         # preserve container's installed packages
       - /app/logs          # owned by django in the image — writable log directory
+    environment:
+      REDIS_URL: "redis://redis:6379"
+
+  celery-beat:
+    environment:
+      REDIS_URL: "redis://redis:6379"

@@ -313,7 +313,7 @@ _REDIS_BASE = os.getenv("REDIS_URL", "redis://localhost:6379")
 # Celery
 # ---------------------------------------------------------------------------
 CELERY_BROKER_URL      = os.getenv("CELERY_BROKER_URL",     f"{_REDIS_BASE}/0")
-CELERY_RESULT_BACKEND  = os.getenv("CELERY_RESULT_BACKEND", f"{_REDIS_BASE}/1")
+CELERY_RESULT_BACKEND  = os.getenv("CELERY_RESULT_BACKEND", f"{_REDIS_BASE}/0")
 CELERY_ACCEPT_CONTENT  = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
@@ -338,7 +338,7 @@ if CELERY_RESULT_BACKEND.startswith("rediss://"):
 # ---------------------------------------------------------------------------
 # Cache (Redis)
 # ---------------------------------------------------------------------------
-_CACHE_LOCATION = os.getenv("REDIS_CACHE_URL", f"{_REDIS_BASE}/2")
+_CACHE_LOCATION = os.getenv("REDIS_CACHE_URL", f"{_REDIS_BASE}/0")
 _CACHE_OPTIONS: dict = {"CLIENT_CLASS": "django_redis.client.DefaultClient"}
 if _CACHE_LOCATION.startswith("rediss://"):
     _CACHE_OPTIONS["CONNECTION_POOL_KWARGS"] = {"ssl_cert_reqs": _ssl.CERT_NONE}
@@ -355,7 +355,7 @@ CACHES = {
 # ---------------------------------------------------------------------------
 # Django Channels
 # ---------------------------------------------------------------------------
-_CHANNELS_URL = os.getenv("REDIS_CHANNELS_URL", f"{_REDIS_BASE}/3")
+_CHANNELS_URL = os.getenv("REDIS_CHANNELS_URL", f"{_REDIS_BASE}/0")
 # channels_redis accepts a host dict so we can pass ssl options alongside the URL.
 _CHANNELS_HOST: dict | str = (
     {"address": _CHANNELS_URL, "ssl": True, "ssl_cert_reqs": _ssl.CERT_NONE}
