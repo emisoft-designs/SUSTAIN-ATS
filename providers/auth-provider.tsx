@@ -18,18 +18,21 @@
  *    On success: routing cookies (user_role, user_id) are written, the /me
  *    cache is seeded with setQueryData (no extra round-trip), and the
  *    user is redirected to their role dashboard.
- *    JWT tokens are NOT stored in localStorage — the backend sets them as
- *    httpOnly Secure cookies that the browser sends automatically.
+ *    Tokens (access_token, refresh_token) are NEVER in the response body —
+ *    the backend sets them exclusively as httpOnly Secure cookies so JS
+ *    cannot read them. The session_exp non-httpOnly cookie is written
+ *    alongside to enable proactive refresh in the api-client interceptor.
  *
  * 4. LOGOUT via useMutation
  *    onSettled (not onSuccess) guarantees cleanup even when the server
- *    returns an error. Tokens are cleared, then queryClient.clear()
- *    removes ALL cached data to prevent cross-session data leakage.
+ *    returns an error. Routing + session_exp cookies are cleared, then
+ *    queryClient.clear() removes ALL cached data to prevent cross-session
+ *    data leakage.
  *
  * 5. REGISTER via useMutation
  *    After successful registration the user is redirected to /sign-in.
- *    Tokens are NOT stored — the backend returns them but the user must
- *    sign in explicitly so the email verification flow can complete.
+ *    No tokens are returned by the backend — the user must verify their
+ *    email and sign in explicitly before a session is established.
  *
  * 6. isLoading derivation
  *    `status === "pending" && isFetching` correctly equals true only

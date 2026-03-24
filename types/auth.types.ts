@@ -76,28 +76,39 @@ export interface AdminCreateUserRequest {
   is_consulting_firm?: boolean
 }
 
+/**
+ * Shape returned by POST /api/v1/accounts/auth/refresh/
+ *
+ * Tokens are delivered exclusively as httpOnly Set-Cookie headers —
+ * the response body carries only session metadata (no token material).
+ */
 export interface AuthTokens {
-  access_token: string
-  refresh_token: string
   token_type: string
   expires_in: number
 }
 
 /**
- * Shape returned by POST /api/v1/accounts/auth/login/ and /auth/register/
- * Tokens are at the top level — NOT nested under a `tokens` key.
+ * Shape returned by POST /api/v1/accounts/auth/login/
+ *
+ * Tokens are delivered exclusively as httpOnly Set-Cookie headers —
+ * the response body never contains access_token or refresh_token.
+ * The frontend reads `user` to write routing cookies and seed the React
+ * Query cache; it never needs to handle raw JWT material.
  */
 export interface AuthResponse {
   user: AuthUser
-  access_token: string
-  refresh_token: string
   token_type: string
   expires_in: number
+  /** Returned by /register/ — instructs the user to verify email. */
   message?: string
 }
 
-export interface RefreshTokenRequest {
-  refresh_token: string;
+/**
+ * Shape returned by POST /api/v1/accounts/auth/password-reset/confirm/
+ */
+export interface PasswordResetConfirmResponse {
+  detail: string
+  user: AuthUser | null
 }
 
 // ── Context type ──────────────────────────────────────────────────────────────

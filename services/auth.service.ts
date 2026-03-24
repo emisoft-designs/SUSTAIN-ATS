@@ -5,8 +5,8 @@ import {
     AuthUser,
     LoginCredentials,
     PasswordResetConfirmRequest,
+    PasswordResetConfirmResponse,
     PasswordResetRequest,
-    RefreshTokenRequest,
     RegisterCredentials,
     UserPreference,
     UserPreferenceUpdatePayload,
@@ -44,9 +44,13 @@ export const authService = {
         return apiClient.post<AuthResponse>("/accounts/auth/login/", credentials)
     },
 
-    /** Exchange a refresh token for a new token pair. */
-    async refreshToken(data?: RefreshTokenRequest): Promise<AuthTokens> {
-        return apiClient.post<AuthTokens>("/accounts/auth/refresh/", data ?? {})
+    /**
+     * Exchange the refresh_token cookie for a new token pair.
+     * No request body — the backend reads the httpOnly refresh cookie only.
+     * Response body contains session metadata only (no token material).
+     */
+    async refreshToken(): Promise<AuthTokens> {
+        return apiClient.post<AuthTokens>("/accounts/auth/refresh/", {})
     },
 
     async logout(): Promise<void> {
@@ -61,9 +65,12 @@ export const authService = {
         return apiClient.post("/accounts/auth/password-reset/", credential)
     },
 
-    /** Step 3 of the password reset flow — verify the token and set a new password. */
-    async confirmResetPassword(data: PasswordResetConfirmRequest): Promise<AuthResponse> {
-        return apiClient.post<AuthResponse>("/accounts/auth/password-reset/confirm/", data)
+    /**
+     * Step 3 of the password reset flow — set the new password.
+     * Returns { detail, user }. Tokens are set as httpOnly cookies only.
+     */
+    async confirmResetPassword(data: PasswordResetConfirmRequest): Promise<PasswordResetConfirmResponse> {
+        return apiClient.post<PasswordResetConfirmResponse>("/accounts/auth/password-reset/confirm/", data)
     },
 
     // ── Self-service ─────────────────────────────────────────────────────────
