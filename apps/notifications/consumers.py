@@ -108,9 +108,10 @@ class NotificationConsumer(AsyncWebsocketConsumer):
         """
         Resolve the authenticated user from the WebSocket handshake.
 
-        Token resolution order:
-          1. ?token= query parameter  — kept for backwards-compat with API clients
-          2. access_token httpOnly cookie — browser path (preferred, no JS exposure)
+        Token resolution order (BFF model — cookie takes priority):
+          1. access_token httpOnly cookie — browser path (preferred; token
+             never exposed to JS, not logged by proxies)
+          2. ?token= query parameter — non-browser API clients (Postman, mobile)
         """
         try:
             from urllib.parse import parse_qs
@@ -118,14 +119,14 @@ class NotificationConsumer(AsyncWebsocketConsumer):
             from rest_framework.request import Request
             from django.http import HttpRequest
 
-            # 1. Query-param token (Postman / mobile / legacy)
-            query_string = self.scope.get('query_string', b'').decode()
-            params       = parse_qs(query_string)
-            token        = (params.get('token') or [''])[0]
+            # 1. httpOnly cookie — browser clients (token not in URL/logs)
+            token = self.scope.get('cookies', {}).get('access_token', '')
 
-            # 2. httpOnly cookie (browser — no localStorage, no URL exposure)
+            # 2. Query-param fallback — non-browser API/Postman clients only
             if not token:
-                token = self.scope.get('cookies', {}).get('access_token', '')
+                query_string = self.scope.get('query_string', b'').decode()
+                params       = parse_qs(query_string)
+                token        = (params.get('token') or [''])[0]
 
             if not token:
                 return None

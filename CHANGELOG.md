@@ -6,6 +6,79 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.2.0] — 2026-03-24
+
+### Security — Backend-for-Frontend (BFF) Authentication Architecture
+
+Tokens are now confined exclusively to server-managed httpOnly cookies and are
+never exposed to client-side JavaScript. This eliminates the primary XSS token
+theft vector and aligns the auth flow with contemporary BFF security practices.
+
+#### `apps/users/views.py`
+
+##### Changed — `LoginView`
+- **Breaking (browser clients)**: `access_token` and `refresh_token` are no longer
+  returned in the JSON response body. The response now contains only
+  `{token_type, expires_in, user}`. Tokens travel exclusively via httpOnly, Secure,
+  SameSite cookies so they are inaccessible to JavaScript running in the browser.
+- Postman / API clients: tokens are now also only available via the cookie set on
+  the response (Postman's cookie jar handles this automatically).
+
+##### Changed — `TokenRefreshView`
+- **Breaking**: The `refresh_token` request body field is no longer accepted.
+  Token source is now the `refresh_token` httpOnly cookie exclusively. Providing a
+  token in the body was a BFF anti-pattern that allowed JS to supply its own refresh
+  token, defeating the cookie-only model.
+- Response body changed from `{access_token, refresh_token, …}` to
+  `{token_type, expires_in}` — no tokens in the body.
+- Error response now returns `401 Unauthorized` (was `400 Bad Request`) when no
+  refresh cookie is present, matching standard session-expiry semantics.
+
+##### Changed — `PasswordResetConfirmView`
+- Response body changed from `{access_token, refresh_token, token_type, …}` to
+  `{detail, user}`. Tokens written to httpOnly cookies only.
+
+##### Fixed — `_try_silent_refresh`
+- `pyjwt.decode(options={"verify_signature": False}, algorithms=["HS256"])` —
+  PyJWT validates the `alg` header even in no-verify mode, so RS256/ES256 Supabase
+  tokens (the default) raised `InvalidAlgorithmError` during silent refresh. Fixed
+  by passing `algorithms=["HS256", "RS256", "ES256"]`.
+
+#### WebSocket Consumers — all consumers
+
+##### Changed — token resolution priority (all consumers)
+- **Cookie-first BFF model**: httpOnly `access_token` cookie is now tried first;
+  `?token=<jwt>` query parameter is the non-browser fallback only.
+- Previously query-param was tried first. This was insecure because tokens in the
+  URL appear in server access logs, proxy logs, and browser history.
+- Affected: `notifications`, `candidates` (CV processing), `chats`.
+
+##### Added — `analytics/consumers.py`
+- `AnalyticsDashboardConsumer._authenticate()` previously only accepted
+  `?token=` query param with no cookie support. Added cookie-first auth following
+  the same pattern as the other consumers. `?token=` remains as the non-browser
+  fallback.
+
+##### Added — `interviews/consumers.py`
+- `LiveInterviewConsumer` previously accepted **all connections without any
+  authentication**, allowing unauthenticated users to join any interview room.
+- Added `_authenticate()` with cookie-first / `?token=` fallback pattern.
+- Connections are rejected with close code `4001` when no valid JWT is supplied.
+- Role guard: only `candidate`, `interviewer`, `recruiter`, `admin`, and
+  `super_admin` roles are permitted; all others are rejected.
+
+#### Authentication Backend — `apps/users/authentication.py`
+
+No changes required. The existing implementation already provides:
+- RS256 JWT verification via JWKS (`PyJWKClient`) — public keys fetched from
+  `{SUPABASE_URL}/auth/v1/.well-known/jwks.json`, cached in memory, auto-rotated
+  on unknown `kid`.
+- HS256 fallback for older Supabase projects (`SUPABASE_JWT_SECRET`).
+- `exp`, `aud`, and `iat` claim verification enforced.
+- Per-request user cache to avoid repeated DB hits within a single request cycle.
+
+---
+
 ## [2.1.1] — 2026-03-24
 
 ### Deployment Hotfixes & Infrastructure

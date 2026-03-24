@@ -135,13 +135,24 @@ class AnalyticsConsumer(AsyncWebsocketConsumer):
 
     async def _authenticate(self):
         """
-        Validate the Supabase JWT from ?token= query param.
+        Validate the Supabase JWT from the WebSocket handshake.
         Returns an Account instance or None.
         Only admin and board roles are allowed.
+
+        Token resolution order (BFF model — cookie takes priority):
+          1. access_token httpOnly cookie — browser path
+          2. ?token= query parameter — non-browser API clients (Postman, mobile)
         """
         from urllib.parse import parse_qs
-        qs = parse_qs(self.scope.get("query_string", b"").decode())
-        token = (qs.get("token") or [""])[0]
+
+        # 1. httpOnly cookie — browser clients (token not in URL/logs)
+        token = self.scope.get("cookies", {}).get("access_token", "")
+
+        # 2. Query-param fallback — non-browser API/Postman clients only
+        if not token:
+            qs    = parse_qs(self.scope.get("query_string", b"").decode())
+            token = (qs.get("token") or [""])[0]
+
         if not token:
             logger.warning("[AnalyticsWS] Connection rejected — no token.")
             return None

@@ -2,28 +2,33 @@
 # server/apps/users/views.py   (Supabase edition — httpOnly cookie auth)
 # =============================================================================
 """
-Cookie strategy:
-  - On login/register:  access_token + refresh_token written as httpOnly,
-                        Secure, SameSite=Lax cookies by the server.
-  - On every API call:  SupabaseJWTAuthentication reads the cookie as a
-                        fallback when no Authorization header is present.
-  - On refresh:         reads refresh_token from cookie, writes new pair back.
-  - On logout:          server-side cookie deletion + Supabase session revoke.
+BFF (Backend-for-Frontend) cookie strategy — tokens never reach client-side JS:
 
-Header auth (Authorization: Bearer <token>) still works — Postman and
-mobile clients continue to work unchanged.  Cookie auth is the browser path.
+  - On login:   access_token + refresh_token written as httpOnly, Secure,
+                SameSite cookies ONLY. JSON body contains user data only —
+                no tokens — so the frontend cannot accidentally store them
+                in localStorage or expose them to XSS.
+  - On every API call:  SupabaseJWTAuthentication reads the access_token
+                        cookie (or Authorization: Bearer header for non-browser
+                        clients such as Postman/mobile).
+  - On refresh: reads refresh_token from cookie only; writes fresh pair back
+                as cookies. No tokens in response body.
+  - On logout:  server-side cookie deletion + Supabase session revoke.
+
+Token verification:
+  - RS256 (default): PyJWKClient fetches Supabase JWKS endpoint, verifies
+    signature by kid. Keys cached in memory; auto-rotated on unknown kid.
+  - HS256 (fallback): SUPABASE_JWT_SECRET used for older Supabase projects.
 
 Cookie names (configurable in settings):
   ACCESS_TOKEN_COOKIE  = "access_token"   (default)
   REFRESH_TOKEN_COOKIE = "refresh_token"  (default)
 
-Required settings additions:
+Required settings:
   COOKIE_SECURE   = not DEBUG   # True in production (HTTPS only)
-  COOKIE_SAMESITE = "Lax"       # "Strict" for tighter security, "None" for cross-site
+  COOKIE_SAMESITE = "Lax"       # "Strict" for same-origin, "None" for cross-site
   COOKIE_DOMAIN   = None        # set to ".yourdomain.com" for subdomain sharing
-  ACCESS_TOKEN_COOKIE  = "access_token"
-  REFRESH_TOKEN_COOKIE = "refresh_token"
-  ACCESS_TOKEN_LIFETIME_SECONDS  = 3600        # 1 hour (match Supabase setting)
+  ACCESS_TOKEN_LIFETIME_SECONDS  = 3600             # must match Supabase JWT expiry
   REFRESH_TOKEN_LIFETIME_SECONDS = 60 * 60 * 24 * 7  # 7 days
 """
 
@@ -142,18 +147,17 @@ class LoginView(APIView):
     """
     POST /api/v1/auth/login/
     Authenticate via Supabase.
-    Returns tokens in JSON body AND writes httpOnly cookies.
 
-    JSON response (unchanged — Postman / mobile clients read this):
+    Tokens are written as httpOnly, Secure, SameSite cookies ONLY.
+    The JSON body contains user data and session metadata — never raw tokens —
+    so the frontend cannot accidentally expose them to XSS via localStorage.
+
+    JSON response:
     {
-        "access_token":  "eyJ...",
-        "refresh_token": "...",
-        "token_type":    "bearer",
-        "expires_in":    3600,
-        "user": { ... }
+        "token_type": "bearer",
+        "expires_in": 3600,
+        "user": { "id", "email", "role", ... }
     }
-
-    Browser clients should ignore the body tokens and rely on cookies.
     """
     permission_classes = [AllowAny]
 
@@ -165,7 +169,12 @@ class LoginView(APIView):
                 email=serializer.validated_data["email"],
                 password=serializer.validated_data["password"],
             )
-            response = Response(data, status=status.HTTP_200_OK)
+            # Tokens go into httpOnly cookies only — never the response body.
+            response = Response({
+                "token_type": data.get("token_type", "bearer"),
+                "expires_in": data.get("expires_in"),
+                "user":       data["user"],
+            }, status=status.HTTP_200_OK)
             _set_auth_cookies(response, data["access_token"], data["refresh_token"])
             return response
 
@@ -182,30 +191,35 @@ class LoginView(APIView):
 class TokenRefreshView(APIView):
     """
     POST /api/v1/auth/refresh/
-    Exchange a Supabase refresh token for a new access+refresh token pair.
-    Reads refresh_token from:
-      1. Request body  {"refresh_token": "..."}   (Postman / mobile)
-      2. httpOnly cookie                           (browser — body can be empty)
-    Writes new token pair back to cookies.
+    Exchange the refresh_token cookie for a fresh access+refresh token pair.
+
+    Token source: httpOnly refresh_token cookie only.
+    Providing a token in the request body is intentionally not supported —
+    the BFF model requires all token handling to stay server-side.
+
+    On success: new token pair written to cookies; body contains only
+    session metadata (no tokens).
+
+    On failure: stale cookies are cleared; 401 returned.
     """
     permission_classes = [AllowAny]
 
     def post(self, request):
-        # Prefer explicit body, fall back to cookie
-        refresh_token = (
-            request.data.get("refresh_token")
-            or request.COOKIES.get(REFRESH_COOKIE)
-        )
+        refresh_token = request.COOKIES.get(REFRESH_COOKIE)
 
         if not refresh_token:
             return Response(
-                {"detail": "refresh_token is required."},
-                status=status.HTTP_400_BAD_REQUEST,
+                {"detail": "No active session. Please log in."},
+                status=status.HTTP_401_UNAUTHORIZED,
             )
 
         try:
             data = AuthService.refresh_token(refresh_token)
-            response = Response(data, status=status.HTTP_200_OK)
+            # Write fresh cookies; return session metadata only — no tokens in body.
+            response = Response({
+                "token_type": data.get("token_type", "bearer"),
+                "expires_in": data.get("expires_in"),
+            }, status=status.HTTP_200_OK)
             _set_auth_cookies(response, data["access_token"], data["refresh_token"])
             return response
 
@@ -297,14 +311,11 @@ class PasswordResetConfirmView(APIView):
 
     Successful response (200):
         {
-          "access_token":  "eyJ...",
-          "refresh_token": "...",
-          "token_type":    "bearer",
-          "expires_in":    3600,
+          "detail": "Password updated. You are now signed in.",
           "user": { ... }
         }
 
-    The response also sets httpOnly auth cookies for browser clients.
+    Tokens are written as httpOnly cookies only — never in the response body.
     """
     permission_classes = [AllowAny]
 
@@ -317,8 +328,11 @@ class PasswordResetConfirmView(APIView):
                 access_token=serializer.validated_data.get("access_token") or None,
                 token_hash=serializer.validated_data.get("token_hash") or None,
             )
-            response = Response(data, status=status.HTTP_200_OK)
-            # Write httpOnly cookies for browser clients
+            # Tokens go into httpOnly cookies only.
+            response = Response({
+                "detail": "Password updated. You are now signed in.",
+                "user":   data.get("user"),
+            }, status=status.HTTP_200_OK)
             if "access_token" in data:
                 _set_auth_cookies(response, data["access_token"], data["refresh_token"])
             return response
@@ -397,7 +411,14 @@ def _try_silent_refresh(request, response) -> bool:
 
         # Decode WITHOUT verification just to read the exp claim.
         # The token was already fully verified by SupabaseJWTAuthentication.
-        unverified        = pyjwt.decode(current_token, options={"verify_signature": False}, algorithms=["HS256"])
+        # Must include all supported algorithms — pyjwt validates alg header
+        # even when verify_signature=False, so omitting RS256/ES256 would
+        # raise InvalidAlgorithmError for the default Supabase RS256 tokens.
+        unverified = pyjwt.decode(
+            current_token,
+            options={"verify_signature": False},
+            algorithms=["HS256", "RS256", "ES256"],
+        )
         seconds_remaining = unverified.get("exp", 0) - int(time.time())
 
         if seconds_remaining > REFRESH_THRESHOLD:
