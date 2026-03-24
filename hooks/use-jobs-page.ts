@@ -17,7 +17,6 @@ import type { UIJobPost, JobPost, JobFilters, FiltersState } from '@/types'
 // Local types
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type ViewMode = 'grid' | 'list'
 export type JobsUserRole = 'candidate' | 'recruiter' | 'admin' | 'interviewer' | 'board'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -109,13 +108,13 @@ export function useJobsPage() {
   const initialSearch = searchParams.get('search') ?? ''
 
   // ── UI state ───────────────────────────────────────────────────────────────
-  const [viewMode,     setViewMode]     = useState<ViewMode>('list')
   const [activeTab,    setActiveTab]    = useState('all')
   const [selectedJobs, setSelectedJobs] = useState<string[]>([])
 
   // ── Modal / sheet state ────────────────────────────────────────────────────
   const [viewingJob,    setViewingJob]    = useState<UIJobPost | null>(null)
   const [quickApplyJob, setQuickApplyJob] = useState<UIJobPost | null>(null)
+  const [matchScoreJob, setMatchScoreJob] = useState<UIJobPost | null>(null)
   const [isApplied,     setIsApplied]     = useState(false)
   const [isCreateOpen,  setIsCreateOpen]  = useState(false)
 
@@ -255,7 +254,7 @@ export function useJobsPage() {
     setEditingRaw(null)
   }, [])
 
-  // ── FiltersState prop object for <JobsFilters /> ───────────────────────────
+  // ── FiltersState prop object for <JobFiltersSidebar /> ───────────────────────────
   const filtersState: FiltersState = {
     searchTerm:          filters.searchTerm,
     setSearchTerm:       filters.setSearchTerm,
@@ -282,13 +281,13 @@ export function useJobsPage() {
     isCandidate,
 
     // UI
-    viewMode,      setViewMode,
     activeTab,     setActiveTab,
     selectedJobs,
 
     // Modals
     viewingJob,    setViewingJob,
     quickApplyJob,
+    matchScoreJob, setMatchScoreJob,
     isApplied,
     isCreateOpen,  setIsCreateOpen,
     editingRaw,

@@ -1,17 +1,21 @@
 'use client'
 
+import { useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Plus, LayoutGrid, List, Sparkles } from 'lucide-react'
+import { Plus, Sparkles, SlidersHorizontal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { JobsFilters } from '@/components/jobs/filters'
+import {
+  Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger,
+} from '@/components/ui/sheet'
+import { JobFiltersSidebar } from '@/components/jobs/filters'
 import { JobsList } from '@/components/jobs/jobs-list'
+import { MatchDetailModal } from '@/components/jobs/match-detail-modal'
 import { ViewJobDialog } from '@/components/jobs/view-job-modal'
 import { QuickApplyModal } from '@/components/jobs/quick-apply-modal'
 import { CreateJobSheet } from '@/components/jobs/job-create-form'
 import { useJobsPage } from '@/hooks/use-jobs-page'
-import { cn } from '@/lib/utils'
 import Navbar from '@/components/landing/navbar'
 import Footer from '@/components/landing/footer'
 
@@ -26,6 +30,8 @@ import Footer from '@/components/landing/footer'
  * useSearchParams internally).
  */
 export function JobsPageContent() {
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false)
+
   const {
     // Auth
     isAuthenticated,
@@ -34,13 +40,13 @@ export function JobsPageContent() {
     isCandidate,
 
     // UI
-    viewMode, setViewMode,
     activeTab, setActiveTab,
     selectedJobs,
 
     // Modals
     viewingJob,    setViewingJob,
     quickApplyJob,
+    matchScoreJob, setMatchScoreJob,
     isApplied,
     isCreateOpen,  setIsCreateOpen,
     editingRaw,
@@ -79,10 +85,10 @@ export function JobsPageContent() {
     <div className="min-h-screen bg-background">
       <Navbar />
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-28 pb-12 space-y-6">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-28 pb-12">
 
-        {/* ── Header ──────────────────────────────────────────────────────── */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        {/* ── Page header ─────────────────────────────────────────────────── */}
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-8">
           <div>
             <h1 className="text-3xl font-serif font-bold tracking-tight text-foreground">
               {isRecruiter ? 'Job Postings' : 'Find Your Next Role'}
@@ -95,33 +101,37 @@ export function JobsPageContent() {
           </div>
 
           <div className="flex items-center gap-3">
-            {/* View mode toggle */}
-            <div className="flex items-center border border-border rounded-lg overflow-hidden bg-card shadow-sm">
-              <button
-                onClick={() => setViewMode('list')}
-                aria-label="List view"
-                className={cn(
-                  'p-2.5 transition-colors',
-                  viewMode === 'list'
-                    ? 'bg-primary text-primary-foreground'
-                    : 'text-muted-foreground hover:bg-muted',
-                )}
-              >
-                <List className="w-4 h-4" />
-              </button>
-              <button
-                onClick={() => setViewMode('grid')}
-                aria-label="Grid view"
-                className={cn(
-                  'p-2.5 transition-colors',
-                  viewMode === 'grid'
-                    ? 'bg-primary text-primary-foreground'
-                    : 'text-muted-foreground hover:bg-muted',
-                )}
-              >
-                <LayoutGrid className="w-4 h-4" />
-              </button>
-            </div>
+            {/* Mobile filter trigger — hidden on lg+ where sidebar is visible */}
+            <Sheet open={mobileFiltersOpen} onOpenChange={setMobileFiltersOpen}>
+              <SheetTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="lg:hidden gap-2 shadow-sm"
+                  aria-label="Open filters"
+                >
+                  <SlidersHorizontal className="w-4 h-4" />
+                  Filters
+                  {hasActiveFilters && (
+                    <Badge className="h-4 w-4 p-0 flex items-center justify-center text-[10px] rounded-full">
+                      •
+                    </Badge>
+                  )}
+                </Button>
+              </SheetTrigger>
+              <SheetContent side="left" className="w-80 p-0 flex flex-col">
+                <SheetHeader className="px-5 pt-5 pb-3 border-b flex-shrink-0">
+                  <SheetTitle className="text-sm font-semibold">Filters</SheetTitle>
+                </SheetHeader>
+                <div className="flex-1 overflow-y-auto px-5 py-4">
+                  <JobFiltersSidebar
+                    filters={filtersState}
+                    jobs={filteredJobs}
+                    onApply={() => setMobileFiltersOpen(false)}
+                  />
+                </div>
+              </SheetContent>
+            </Sheet>
 
             {isRecruiter && (
               <Button
@@ -134,146 +144,164 @@ export function JobsPageContent() {
           </div>
         </div>
 
-        {/* ── Filters ─────────────────────────────────────────────────────── */}
-        <JobsFilters filters={filtersState} jobs={filteredJobs} />
+        {/* ── Two-column body ──────────────────────────────────────────────── */}
+        <div className="flex gap-6 items-start">
 
-        {/* ── Tabs ────────────────────────────────────────────────────────── */}
-        <Tabs value={activeTab} onValueChange={setActiveTab}>
-          <div className="flex items-center justify-between flex-wrap gap-2">
-            <TabsList className="bg-card border border-border shadow-sm">
-              <TabsTrigger value="all">
-                All Jobs
-                {totalCount > 0 && (
-                  <Badge variant="secondary" className="ml-2 text-xs">
-                    {totalCount}
-                  </Badge>
-                )}
-              </TabsTrigger>
+          {/* Desktop sidebar — sticky, hidden on mobile */}
+          <aside
+            className="hidden lg:block w-64 flex-shrink-0"
+            aria-label="Job filters"
+          >
+            <div className="sticky top-28">
+              <JobFiltersSidebar filters={filtersState} jobs={filteredJobs} />
+            </div>
+          </aside>
 
-              {isCandidate && (
-                <TabsTrigger value="recommended">
-                  <Sparkles className="w-3.5 h-3.5 mr-1.5 text-amber-500" />
-                  Recommended
-                  {recommendedJobs.length > 0 && (
-                    <Badge variant="secondary" className="ml-2 text-xs">
-                      {recommendedJobs.length}
-                    </Badge>
+          {/* Main content */}
+          <div className="flex-1 min-w-0">
+
+            {/* ── Tabs ──────────────────────────────────────────────────────── */}
+            <Tabs value={activeTab} onValueChange={setActiveTab}>
+              <div className="flex items-center justify-between flex-wrap gap-2 mb-6">
+                <TabsList className="bg-card border border-border shadow-sm">
+                  <TabsTrigger value="all">
+                    All Jobs
+                    {totalCount > 0 && (
+                      <Badge variant="secondary" className="ml-2 text-xs">
+                        {totalCount}
+                      </Badge>
+                    )}
+                  </TabsTrigger>
+
+                  {isCandidate && (
+                    <TabsTrigger value="recommended">
+                      <Sparkles className="w-3.5 h-3.5 mr-1.5 text-amber-500" />
+                      Recommended
+                      {recommendedJobs.length > 0 && (
+                        <Badge variant="secondary" className="ml-2 text-xs">
+                          {recommendedJobs.length}
+                        </Badge>
+                      )}
+                    </TabsTrigger>
                   )}
-                </TabsTrigger>
-              )}
 
-              {isRecruiter && (
-                <TabsTrigger value="mine">My Postings</TabsTrigger>
-              )}
-            </TabsList>
+                  {isRecruiter && (
+                    <TabsTrigger value="mine">My Postings</TabsTrigger>
+                  )}
+                </TabsList>
 
-            {/* Bulk-selection toolbar — recruiter / admin only */}
-            <AnimatePresence>
-              {selectedJobs.length > 0 && isRecruiter && (
-                <motion.div
-                  initial={{ opacity: 0, x: 20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: 20 }}
-                  className="flex items-center gap-2 px-4 py-2 bg-primary/5 border border-primary/20 rounded-lg"
-                >
-                  <span className="text-sm font-medium text-primary">
-                    {selectedJobs.length} selected
-                  </span>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="text-xs h-7 text-destructive hover:bg-destructive/10"
-                    onClick={handleBulkDelete}
-                  >
-                    Delete
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={clearSelection}
-                    className="text-xs h-7"
-                  >
-                    Cancel
-                  </Button>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-
-          {/* All Jobs tab */}
-          <TabsContent value="all" className="mt-6">
-            {isError ? (
-              <div className="flex flex-col items-center justify-center py-20 text-center">
-                <p className="font-medium text-destructive">Failed to load jobs.</p>
-                <p className="text-sm text-muted-foreground mt-1">
-                  Check your connection and try again.
-                </p>
+                {/* Bulk-selection toolbar — recruiter / admin only */}
+                <AnimatePresence>
+                  {selectedJobs.length > 0 && isRecruiter && (
+                    <motion.div
+                      initial={{ opacity: 0, x: 20 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: 20 }}
+                      className="flex items-center gap-2 px-4 py-2 bg-primary/5 border border-primary/20 rounded-lg"
+                    >
+                      <span className="text-sm font-medium text-primary">
+                        {selectedJobs.length} selected
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="text-xs h-7 text-destructive hover:bg-destructive/10"
+                        onClick={handleBulkDelete}
+                      >
+                        Delete
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={clearSelection}
+                        className="text-xs h-7"
+                      >
+                        Cancel
+                      </Button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
-            ) : (
-              <JobsList
-                jobs={filteredJobs}
-                loading={isLoading}
-                isFetching={isFetching}
-                viewMode={viewMode}
-                selectedJobs={selectedJobs}
-                onToggleSelect={isRecruiter ? toggleSelect : undefined}
-                onViewDetails={setViewingJob}
-                onQuickApply={isCandidate ? handleQuickApply : undefined}
-                onEdit={isRecruiter ? handleEdit : undefined}
-                onDelete={isRecruiter ? handleDeleteJob : undefined}
-                userRole={userRole}
-                hasActiveFilters={hasActiveFilters}
-                onClearFilters={clearFilters}
-              />
-            )}
-          </TabsContent>
 
-          {/* Recommended tab — candidate only, includes match_score + match_breakdown */}
-          {isCandidate && (
-            <TabsContent value="recommended" className="mt-6">
-              <JobsList
-                jobs={recommendedJobs}
-                loading={recommendedQuery.isLoading}
-                viewMode={viewMode}
-                onViewDetails={setViewingJob}
-                onQuickApply={handleQuickApply}
-                userRole={userRole}
-                hasActiveFilters={false}
-                emptyMessage={
-                  isAuthenticated
-                    ? 'Complete your profile to get personalised job recommendations.'
-                    : 'Sign in to see AI-powered recommendations tailored to your profile.'
-                }
-              />
-            </TabsContent>
-          )}
+              {/* All Jobs tab */}
+              <TabsContent value="all">
+                {isError ? (
+                  <div
+                    className="flex flex-col items-center justify-center py-20 text-center"
+                    role="alert"
+                  >
+                    <p className="font-medium text-destructive">Failed to load jobs.</p>
+                    <p className="text-sm text-muted-foreground mt-1">
+                      Check your connection and try again.
+                    </p>
+                  </div>
+                ) : (
+                  <JobsList
+                    jobs={filteredJobs}
+                    loading={isLoading}
+                    isFetching={isFetching}
+                    selectedJobs={selectedJobs}
+                    onToggleSelect={isRecruiter ? toggleSelect : undefined}
+                    onViewDetails={setViewingJob}
+                    onQuickApply={isCandidate ? handleQuickApply : undefined}
+                    onEdit={isRecruiter ? handleEdit : undefined}
+                    onDelete={isRecruiter ? handleDeleteJob : undefined}
+                    onMatchScoreClick={isCandidate ? setMatchScoreJob : undefined}
+                    userRole={userRole}
+                    hasActiveFilters={hasActiveFilters}
+                    onClearFilters={clearFilters}
+                  />
+                )}
+              </TabsContent>
 
-          {/* My Postings tab — recruiter only, same data as "All" (scoped server-side) */}
-          {isRecruiter && (
-            <TabsContent value="mine" className="mt-6">
-              <JobsList
-                jobs={filteredJobs}
-                loading={isLoading}
-                isFetching={isFetching}
-                viewMode={viewMode}
-                selectedJobs={selectedJobs}
-                onToggleSelect={toggleSelect}
-                onViewDetails={setViewingJob}
-                onEdit={handleEdit}
-                onDelete={handleDeleteJob}
-                userRole={userRole}
-                hasActiveFilters={hasActiveFilters}
-                onClearFilters={clearFilters}
-                emptyMessage="You haven't posted any jobs yet. Click 'Post a Job' to get started."
-              />
-            </TabsContent>
-          )}
-        </Tabs>
+              {/* Recommended tab — candidate only, includes match_score + match_breakdown */}
+              {isCandidate && (
+                <TabsContent value="recommended">
+                  <JobsList
+                    jobs={recommendedJobs}
+                    loading={recommendedQuery.isLoading}
+                    onViewDetails={setViewingJob}
+                    onQuickApply={handleQuickApply}
+                    onMatchScoreClick={setMatchScoreJob}
+                    userRole={userRole}
+                    hasActiveFilters={false}
+                    emptyMessage={
+                      isAuthenticated
+                        ? 'Complete your profile to get personalised job recommendations.'
+                        : 'Sign in to see AI-powered recommendations tailored to your profile.'
+                    }
+                  />
+                </TabsContent>
+              )}
+
+              {/* My Postings tab — recruiter only */}
+              {isRecruiter && (
+                <TabsContent value="mine">
+                  <JobsList
+                    jobs={filteredJobs}
+                    loading={isLoading}
+                    isFetching={isFetching}
+                    selectedJobs={selectedJobs}
+                    onToggleSelect={toggleSelect}
+                    onViewDetails={setViewingJob}
+                    onEdit={handleEdit}
+                    onDelete={handleDeleteJob}
+                    userRole={userRole}
+                    hasActiveFilters={hasActiveFilters}
+                    onClearFilters={clearFilters}
+                    emptyMessage="You haven't posted any jobs yet. Click 'Post a Job' to get started."
+                  />
+                </TabsContent>
+              )}
+            </Tabs>
+
+          </div>
+        </div>
       </main>
 
       <Footer />
 
-      {/* ── Modals ──────────────────────────────────────────────────────────── */}
+      {/* ── Modals ────────────────────────────────────────────────────────────── */}
 
       {/*
        * ViewJobDialog receives UIJobPost (converted at the jobs useMemo).
@@ -302,6 +330,16 @@ export function JobsPageContent() {
         onSyncGoogleDocs={() => {}}
         onSendApplication={handleSendApplication}
         isLoading={createApplicationMutation.isPending}
+      />
+
+      {/*
+       * MatchDetailModal — candidate-facing AI match breakdown.
+       * Uses pre-loaded match_breakdown from UIJobPost; no extra API call.
+       */}
+      <MatchDetailModal
+        job={matchScoreJob}
+        open={!!matchScoreJob}
+        onClose={() => setMatchScoreJob(null)}
       />
 
       {/*

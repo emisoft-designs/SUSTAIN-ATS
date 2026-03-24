@@ -123,7 +123,6 @@ export function ViewJobDialog({
                   {job.match_score != null && isCandidate && (
                     <MatchScoreBadge
                       score={job.match_score}
-                      breakdown={job.match_breakdown}
                       size="md"
                     />
                   )}

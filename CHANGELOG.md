@@ -9,6 +9,73 @@ Version numbers are kept in sync with the server releases they are paired with:
 
 ---
 
+## [2.4.0] — 2026-03-24
+
+### Features — Jobs List Grid Overhaul & Auth-Aware Chatbot
+
+#### `components/jobs/`
+
+##### Added
+- **`match-detail-modal.tsx`** — candidate-facing AI match breakdown dialog. Uses
+  pre-loaded `match_breakdown` from `UIJobPost` (no extra API call). Shows overall
+  score pill, animated score bars (semantic similarity / cross-encoder / weighted),
+  AI justification, strengths, and gaps. Falls back gracefully when no breakdown
+  is available.
+- **`filters.tsx`** — rewritten as `JobFiltersSidebar`. Vertical, collapsible
+  filter panel with sections for Status, Location, Job Type, and Department. Each
+  section is keyboard-accessible (`aria-expanded`, `aria-controls`). Includes
+  debounced search input, Sort-by select, active filter chips, and a clear button.
+  Accepts `onApply?` prop for the mobile Sheet's "Show results" button.
+
+##### Changed
+- **`match-score-badge.tsx`** — added `onClick?: () => void` prop. Renders as an
+  accessible `<button>` (with `stopPropagation` and focus-visible ring) when
+  `onClick` is provided; static `<div>` otherwise. Removed the previous tooltip
+  breakdown (that role now belongs to `MatchDetailModal`).
+- **`job-card.tsx`** — added `onMatchScoreClick?: (job: UIJobPost) => void` prop
+  passed through to `MatchScoreBadge`. Changed root element from `motion.div` to
+  `motion.article` for semantic HTML. Removed `viewMode` prop (grid-only layout).
+- **`jobs-list.tsx`** — removed `viewMode` prop entirely (always grid). Added
+  `onMatchScoreClick` forwarded to `JobCard`. Grid: `1 col → sm:2 → xl:3`.
+  Semantic `<ul>/<li>` markup with `role="list"` and `aria-label`. Loading and
+  empty states have `role="status"`.
+
+#### `components/jobs/job-page-content.tsx`
+
+##### Changed
+- Removed list/grid view toggle — layout is grid-only.
+- Two-column layout: sticky `<aside>` sidebar (desktop, `lg+`) with
+  `JobFiltersSidebar`; mobile filter button (Sheet drawer) for smaller screens.
+- Imports `MatchDetailModal`; wires `onMatchScoreClick={setMatchScoreJob}` on
+  all `JobsList` usages for candidates.
+- `MatchDetailModal` rendered at page level, opening on match-score badge click.
+
+#### `hooks/use-jobs-page.ts`
+
+##### Removed
+- `ViewMode` type export (`'grid' | 'list'`).
+- `viewMode` / `setViewMode` state.
+
+##### Added
+- `matchScoreJob` / `setMatchScoreJob` state (`UIJobPost | null`) for
+  `MatchDetailModal`.
+
+#### `components/shared/floating-chat.tsx`
+
+##### Changed
+- Integrated `useAuth` — reads `user`, `isAuthenticated`, and role at runtime.
+- **Role-aware welcome message**: visitors see the public programme intro with a
+  sign-in nudge; candidates see a personalised greeting; recruiters/admins see a
+  staff-specific message.
+- **Role-aware quick prompts**: visitor / candidate / recruiter each receive a
+  contextually relevant prompt set shown after the welcome message.
+- **Auth status in header**: when signed in, displays the user's first name and
+  role beneath the assistant title instead of the generic programme tagline.
+- **Sign-in CTA in footer**: anonymous users see a "Sign in for personalised
+  assistance" link (with `LogIn` icon) above the footer disclaimer.
+
+---
+
 ## [2.3.0] — 2026-03-24
 
 ### Features & Bug Fixes — ApplicationVideo Domain Sync, Error Surfacing, API Client Fix

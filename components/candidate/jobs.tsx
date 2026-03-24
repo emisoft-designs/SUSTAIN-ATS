@@ -6,16 +6,20 @@ import React, { useState, useMemo, useCallback } from 'react'
 import { Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { motion } from 'framer-motion'
-import { LayoutList, LayoutGrid, Sparkles } from 'lucide-react'
+import { Sparkles, SlidersHorizontal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { JobsFilters } from '@/components/jobs/filters'
+import {
+  Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger,
+} from '@/components/ui/sheet'
+import { JobFiltersSidebar } from '@/components/jobs/filters'
 import { JobsList } from '@/components/jobs/jobs-list'
+import { MatchDetailModal } from '@/components/jobs/match-detail-modal'
 import { ViewJobDialog } from '@/components/jobs/view-job-modal'
 import { QuickApplyModal } from '@/components/jobs/quick-apply-modal'
 import { useJobs, useCreateApplication, useMyProfile } from '@/hooks'
 import { toUIJobPost, JOB_TYPE_BY_LABEL } from '@/types'
-import type { UIJobPost, JobFilters, FiltersState } from '@/types' 
+import type { UIJobPost, JobFilters, FiltersState } from '@/types'
 import { toast } from 'sonner'
 
 function CandidateJobsContent() {
@@ -31,13 +35,14 @@ function CandidateJobsContent() {
   const [typeFilter,       setTypeFilter]        = useState<string[]>([])
   const [departmentFilter, setDepartmentFilter]  = useState<string[]>([])
   const [ordering,         setOrdering]          = useState('-created_at')
-  const [viewMode,         setViewMode]          = useState<'list' | 'grid'>('list')
 
   const [viewingJob,    setViewingJob]    = useState<UIJobPost | null>(null)
   const [applyingJob,   setApplyingJob]   = useState<UIJobPost | null>(null)
+  const [matchScoreJob, setMatchScoreJob] = useState<UIJobPost | null>(null)
   const [isApplied,     setIsApplied]     = useState(false)
   const [isSynced,      setIsSynced]      = useState(false)
   const [isSyncing,     setIsSyncing]     = useState(false)
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false)
 
   const queryFilters = useMemo<JobFilters>(() => ({
     ...(searchTerm            && { search: searchTerm }),
@@ -109,6 +114,8 @@ function CandidateJobsContent() {
   return (
     <>
       <main className="flex flex-col gap-6 p-4 md:p-6 max-w-7xl mx-auto w-full">
+
+        {/* Header */}
         <motion.div
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
@@ -125,30 +132,66 @@ function CandidateJobsContent() {
               )}
             </p>
           </div>
-          <div className="flex items-center gap-1 border rounded-lg p-1 bg-muted/50 self-start">
-            <Button variant={viewMode === 'list' ? 'default' : 'ghost'} size="icon" className="h-7 w-7" onClick={() => setViewMode('list')}>
-              <LayoutList className="w-4 h-4" />
-            </Button>
-            <Button variant={viewMode === 'grid' ? 'default' : 'ghost'} size="icon" className="h-7 w-7" onClick={() => setViewMode('grid')}>
-              <LayoutGrid className="w-4 h-4" />
-            </Button>
-          </div>
+
+          {/* Mobile filter trigger */}
+          <Sheet open={mobileFiltersOpen} onOpenChange={setMobileFiltersOpen}>
+            <SheetTrigger asChild>
+              <Button
+                variant="outline"
+                size="sm"
+                className="lg:hidden gap-2 self-start shadow-sm"
+                aria-label="Open filters"
+              >
+                <SlidersHorizontal className="w-4 h-4" />
+                Filters
+                {hasActiveFilters && (
+                  <Badge className="h-4 w-4 p-0 flex items-center justify-center text-[10px] rounded-full">
+                    •
+                  </Badge>
+                )}
+              </Button>
+            </SheetTrigger>
+            <SheetContent side="left" className="w-80 p-0 flex flex-col">
+              <SheetHeader className="px-5 pt-5 pb-3 border-b flex-shrink-0">
+                <SheetTitle className="text-sm font-semibold">Filters</SheetTitle>
+              </SheetHeader>
+              <div className="flex-1 overflow-y-auto px-5 py-4">
+                <JobFiltersSidebar
+                  filters={filtersState}
+                  jobs={jobs}
+                  onApply={() => setMobileFiltersOpen(false)}
+                />
+              </div>
+            </SheetContent>
+          </Sheet>
         </motion.div>
 
-        <JobsFilters filters={filtersState} jobs={jobs} />
+        {/* Two-column body */}
+        <div className="flex gap-6 items-start">
 
-        <JobsList
-          jobs={jobs}
-          loading={isLoading}
-          isFetching={isFetching}
-          viewMode={viewMode}
-          onViewDetails={setViewingJob}
-          onQuickApply={handleQuickApply}
-          userRole="candidate"
-          hasActiveFilters={hasActiveFilters}
-          onClearFilters={clearFilters}
-          emptyMessage="No active jobs match your search. Try adjusting your filters."
-        />
+          {/* Desktop sidebar */}
+          <aside className="hidden lg:block w-64 flex-shrink-0" aria-label="Job filters">
+            <div className="sticky top-6">
+              <JobFiltersSidebar filters={filtersState} jobs={jobs} />
+            </div>
+          </aside>
+
+          {/* Job grid */}
+          <div className="flex-1 min-w-0">
+            <JobsList
+              jobs={jobs}
+              loading={isLoading}
+              isFetching={isFetching}
+              onViewDetails={setViewingJob}
+              onQuickApply={handleQuickApply}
+              onMatchScoreClick={setMatchScoreJob}
+              userRole="candidate"
+              hasActiveFilters={hasActiveFilters}
+              onClearFilters={clearFilters}
+              emptyMessage="No active jobs match your search. Try adjusting your filters."
+            />
+          </div>
+        </div>
       </main>
 
       <ViewJobDialog
@@ -169,6 +212,12 @@ function CandidateJobsContent() {
         onSyncGoogleDocs={handleSyncGoogleDocs}
         onSendApplication={handleSendApplication}
         isLoading={applyMutation.isPending}
+      />
+
+      <MatchDetailModal
+        job={matchScoreJob}
+        open={!!matchScoreJob}
+        onClose={() => setMatchScoreJob(null)}
       />
     </>
   )
