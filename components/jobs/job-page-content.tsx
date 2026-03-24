@@ -253,6 +253,7 @@ export function JobsPageContent() {
                     onDelete={isRecruiter ? handleDeleteJob : undefined}
                     onMatchScoreClick={isCandidate ? setMatchScoreJob : undefined}
                     userRole={userRole}
+                    isAuthenticated={isAuthenticated}
                     hasActiveFilters={hasActiveFilters}
                     onClearFilters={clearFilters}
                     columns={3}
@@ -329,6 +330,7 @@ export function JobsPageContent() {
         onQuickApply={handleQuickApply}
         onEdit={isRecruiter ? handleEdit : undefined}
         userRole={userRole}
+        isAuthenticated={isAuthenticated}
       />
 
       {/*

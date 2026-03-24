@@ -4,8 +4,9 @@ import { motion } from 'framer-motion'
 import { formatDistanceToNow } from 'date-fns'
 import {
   MapPin, Briefcase, Clock, DollarSign, Users,
-  Bookmark, BookmarkCheck, Eye, Edit, Trash2, CheckCircle2, Zap,
+  Bookmark, BookmarkCheck, Eye, Edit, Trash2, CheckCircle2, Zap, UserPlus,
 } from 'lucide-react'
+import Link from 'next/link'
 import { Badge }    from '@/components/ui/badge'
 import { Button }   from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -60,6 +61,8 @@ interface JobCardProps {
    */
   onMatchScoreClick?: (job: UIJobPost) => void
   userRole?: UserRole
+  /** When false, active jobs show a "Sign Up to Apply" button for guests */
+  isAuthenticated?: boolean
   index?: number
 }
 
@@ -78,6 +81,7 @@ export function JobCard({
   onDelete,
   onMatchScoreClick,
   userRole,
+  isAuthenticated = false,
   index = 0,
 }: JobCardProps) {
   const isCandidate = userRole === 'candidate'
@@ -315,6 +319,21 @@ export function JobCard({
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                     Apply Now
+                  </Button>
+                )}
+
+                {!isAuthenticated && !isRecruiter && job.status === 'Active' && (
+                  <Button
+                    size="sm"
+                    className="h-8 text-xs gap-1.5 shadow-sm"
+                    aria-label="Sign up to apply"
+                    asChild
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <Link href="/sign-up/candidate">
+                      <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                      Sign Up
+                    </Link>
                   </Button>
                 )}
               </div>

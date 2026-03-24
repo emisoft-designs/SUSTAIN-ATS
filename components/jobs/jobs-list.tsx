@@ -44,6 +44,7 @@ interface JobsListProps {
    */
   onMatchScoreClick?: (job: UIJobPost) => void
   userRole?: UserRole
+  isAuthenticated?: boolean
   hasActiveFilters?: boolean
   onClearFilters?: () => void
   emptyMessage?: string
@@ -73,6 +74,7 @@ export function JobsList({
   onDelete,
   onMatchScoreClick,
   userRole,
+  isAuthenticated,
   hasActiveFilters,
   onClearFilters,
   emptyMessage,
@@ -165,6 +167,7 @@ export function JobsList({
                 onDelete={onDelete}
                 onMatchScoreClick={onMatchScoreClick}
                 userRole={userRole}
+                isAuthenticated={isAuthenticated}
               />
             </li>
           ))}

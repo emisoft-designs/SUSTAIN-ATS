@@ -2,9 +2,10 @@
 
 import {
   MapPin, Briefcase, Clock, DollarSign, Users, Calendar,
-  CheckCircle2, Sparkles, Edit, Tag, Loader2, Wifi,
+  CheckCircle2, Sparkles, Edit, Tag, Loader2, Wifi, UserPlus,
 } from 'lucide-react'
 import { formatDistanceToNow, format } from 'date-fns'
+import Link from 'next/link'
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
 } from '@/components/ui/dialog'
@@ -32,6 +33,8 @@ interface ViewJobDialogProps {
   /** Recruiter / admin only — called when "Edit" is clicked */
   onEdit?: (job: UIJobPost) => void
   userRole: UserRole
+  /** When false, guests see a "Sign Up to Apply" button instead of the Apply button */
+  isAuthenticated?: boolean
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -65,6 +68,7 @@ export function ViewJobDialog({
   onQuickApply,
   onEdit,
   userRole,
+  isAuthenticated = false,
 }: ViewJobDialogProps) {
   /**
    * Hook must be called unconditionally — before any conditional return.
@@ -351,7 +355,7 @@ export function ViewJobDialog({
             </Button>
           )}
 
-          {isCandidate && job.status === 'Active' && (
+          {isAuthenticated && isCandidate && job.status === 'Active' && (
             <Button
               size="sm"
               className="shadow-md gap-1.5"
@@ -359,6 +363,15 @@ export function ViewJobDialog({
             >
               <CheckCircle2 className="w-4 h-4" />
               Apply<span className="hidden md:inline"> for this Role</span>
+            </Button>
+          )}
+
+          {!isAuthenticated && !canManage && job.status === 'Active' && (
+            <Button size="sm" className="shadow-md gap-1.5" asChild>
+              <Link href="/sign-up/candidate">
+                <UserPlus className="w-4 h-4" />
+                Sign Up to Apply
+              </Link>
             </Button>
           )}
         </DialogFooter>
