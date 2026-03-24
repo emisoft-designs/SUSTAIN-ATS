@@ -95,36 +95,7 @@ jobs:
             --region "$REGION" \
             --wait
 
-      # ── 7. Collect static files ───────────────────────────────────────────────
-      # Uses direct DB connection for same reasons as migrate job above.
-      - name: Collect static files
-        run: |
-          gcloud run jobs delete collectstatic-job-${{ github.run_number }} \
-            --region "$REGION" --quiet 2>/dev/null || true
-          gcloud run jobs create collectstatic-job-${{ github.run_number }} \
-            --image "$IMAGE:${{ github.sha }}" \
-            --region "$REGION" \
-            --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
-            --set-env-vars "DEBUG=False" \
-            --set-env-vars "^|^ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
-            --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
-            --set-env-vars "DB_USER=${{ secrets.DB_DIRECT_USER }}" \
-            --set-env-vars "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" \
-            --set-env-vars "DB_HOST=${{ secrets.DB_DIRECT_HOST }}" \
-            --set-env-vars "DB_PORT=${{ secrets.DB_DIRECT_PORT }}" \
-            --set-env-vars "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" \
-            --set-env-vars "SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}" \
-            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=${{ secrets.SUPABASE_SERVICE_ROLE_SECRET }}" \
-            --set-env-vars "REDIS_URL=${{ secrets.REDIS_URL }}" \
-            --command "python" \
-            --args "manage.py,collectstatic,--noinput,--clear" \
-            --max-retries 1 \
-            --task-timeout 120
-          gcloud run jobs execute collectstatic-job-${{ github.run_number }} \
-            --region "$REGION" \
-            --wait
-
-      # ── 8. Create superadmin (idempotent) ─────────────────────────────────────
+      # ── 7. Create superadmin (idempotent) ─────────────────────────────────────
       # Uses direct DB connection — same reason as the migration job above.
       - name: Create superadmin
         run: |
@@ -158,11 +129,11 @@ jobs:
             --region "$REGION" \
             --wait
 
-      # ── 9. Deploy service to Cloud Run ────────────────────────────────────────
-      # SKIP_STARTUP_COMMANDS=true: migrate/collectstatic/create_superadmin already
-      # ran in steps 6-8 above.  Skipping them here eliminates 60-120s of cold-start
-      # latency on every Cloud Run container startup and avoids race conditions during
-      # rolling deployments with multiple instances starting simultaneously.
+      # ── 8. Deploy service to Cloud Run ────────────────────────────────────────
+      # SKIP_STARTUP_COMMANDS=true: migrate/create_superadmin already ran in steps
+      # 6-7 above.  collectstatic is baked into the image at build time (Dockerfile).
+      # Skipping startup commands eliminates 60-120s of cold-start latency on every
+      # Cloud Run container startup and avoids race conditions during rolling deployments.
       - name: Deploy to Cloud Run
         run: |
           gcloud run deploy "$SERVICE" \
@@ -222,9 +193,9 @@ jobs:
             --set-env-vars "FRONTEND_URL=${{ secrets.FRONTEND_URL }}" \
             --set-env-vars "COOKIE_SECURE=True" \
             --set-env-vars "COOKIE_SAMESITE=None" \
-            --set-env-vars "SKIP_STARTUP_COMMANDS=false"
+            --set-env-vars "SKIP_STARTUP_COMMANDS=true"
 
-      # ── 10. Deploy Celery worker ──────────────────────────────────────────────
+      # ── 9. Deploy Celery worker ───────────────────────────────────────────────
       # min-instances=1: keeps at least one worker alive so in-flight Celery tasks
       # are not killed when Cloud Run scales to zero.  Celery workers are long-running
       # processes — scale-to-zero would terminate tasks mid-flight.
@@ -278,7 +249,7 @@ jobs:
             --set-env-vars "RERANKER_MODEL=${{ secrets.RERANKER_MODEL }}" \
             --set-env-vars "LLM_MODEL=${{ secrets.LLM_MODEL }}"
 
-      # ── 11. Deploy Celery Beat scheduler ─────────────────────────────────────
+      # ── 10. Deploy Celery Beat scheduler ─────────────────────────────────────
       - name: Deploy Celery Beat scheduler
         run: |
           gcloud run deploy "$SERVICE-beat" \
@@ -313,7 +284,7 @@ jobs:
             --set-env-vars "UPSTASH_BROKER_REST_URL=${{ secrets.UPSTASH_BROKER_REST_URL }}" \
             --set-env-vars "UPSTASH_BROKER_REST_TOKEN=${{ secrets.UPSTASH_BROKER_REST_TOKEN }}"
 
-      # ── 12. Output service URLs ───────────────────────────────────────────────
+      # ── 11. Output service URLs ───────────────────────────────────────────────
       - name: Get service URLs
         run: |
           WEB=$(gcloud run services describe "$SERVICE" \

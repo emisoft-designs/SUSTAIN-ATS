@@ -94,6 +94,10 @@ INSTALLED_APPS = ["core"] + DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
+    # WhiteNoise must come immediately after SecurityMiddleware so it can serve
+    # compressed, cache-busted static files without touching the Django ORM.
+    # On Cloud Run (no nginx), WhiteNoise is the sole static-file transport.
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -146,10 +150,58 @@ USE_TZ = True
 # ---------------------------------------------------------------------------
 # Static & Media
 # ---------------------------------------------------------------------------
-STATIC_URL = '/static/'
+# ── Static files (WhiteNoise — no nginx required) ────────────────────────────
+#
+# WhiteNoise serves static files directly from the Daphne/Uvicorn process.
+# CompressedManifestStaticFilesStorage adds:
+#   • Content-hash cache-busting suffixes  (e.g. app.abc123.js)
+#   • Pre-compressed .gz / .br variants    (replaces nginx gzip_static)
+#   • Immutable Cache-Control headers      (replaces nginx `expires 30d`)
+#
+# Static files are baked into the Docker image during `docker build`
+# (see the RUN collectstatic step in Dockerfile) so every Cloud Run replica
+# has them without a separate collectstatic job or shared volume.
+STATIC_URL  = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
-MEDIA_URL = '/media/'
+
+# CompressedManifestStaticFilesStorage is the production-grade backend.
+# It pre-compresses files at collectstatic time so WhiteNoise serves the
+# .gz variant without runtime CPU cost and rewrites URLs with content hashes
+# so browsers can cache them indefinitely.
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+    },
+}
+
+MEDIA_URL  = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
+
+# ── Security headers (replaces nginx add_header directives) ──────────────────
+#
+# Django's SecurityMiddleware (already in MIDDLEWARE) enforces these.
+# Set here rather than in nginx so the headers are present on Cloud Run
+# where no nginx layer exists.
+
+# Equivalent to nginx: add_header X-Content-Type-Options "nosniff"
+SECURE_CONTENT_TYPE_NOSNIFF = True
+
+# Equivalent to nginx: add_header Referrer-Policy "strict-origin-when-cross-origin"
+SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
+
+# X-Frame-Options DENY — set by XFrameOptionsMiddleware (already in MIDDLEWARE).
+X_FRAME_OPTIONS = 'DENY'
+
+# HSTS — only meaningful over HTTPS (Cloud Run production).
+# Tells browsers to enforce HTTPS for 1 year on this origin.
+# Disabled in local dev (SecurityMiddleware ignores it when DEBUG=True or
+# when not over HTTPS, so it is safe to set unconditionally here).
+SECURE_HSTS_SECONDS           = int(os.getenv("SECURE_HSTS_SECONDS", "31536000"))
+SECURE_HSTS_INCLUDE_SUBDOMAINS = os.getenv("SECURE_HSTS_INCLUDE_SUBDOMAINS", "True").lower() in ("true", "1")
+SECURE_HSTS_PRELOAD           = os.getenv("SECURE_HSTS_PRELOAD", "False").lower() in ("true", "1")
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 

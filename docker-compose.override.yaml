@@ -10,11 +10,9 @@
 #     → Full WebSocket support (ws/cv-processing/, ws/notifications/, etc.)
 #     → Auto-restarts on any .py file change, same DX as runserver
 #   - Celery picks up code changes on restart (shares Dockerfile.worker ML image)
-#   - Re-exposes port 8000 for direct access (bypass nginx during debugging)
 #
 # Access in dev:
-#   http://localhost/      → via nginx (same as prod/K8s flow)
-#   http://localhost:8000/ → direct to Daphne (bypass nginx)
+#   http://localhost:8000/ → Django / Daphne (static files served by WhiteNoise)
 
 services:
 

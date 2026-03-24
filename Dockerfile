@@ -59,7 +59,19 @@ COPY --from=builder --chown=django:django /app /app
 RUN mkdir -p /app/logs /app/staticfiles \
  && chown -R django:django /app/logs /app/staticfiles
 
+# Bake static files into the image so WhiteNoise can serve them from every
+# replica without a shared volume or a separate collectstatic Cloud Run Job.
+#
+# DJANGO_SECRET_KEY: collectstatic does not hit the database or sign cookies —
+#   a dummy value is sufficient and safe here.
+# DJANGO_SETTINGS_MODULE: explicitly set in case the entrypoint hasn't run yet.
+# --noinput: non-interactive; required in CI/build environments.
+#
+# Files land in /app/staticfiles (STATIC_ROOT).  WhiteNoise reads them at
+# startup and serves pre-compressed variants with immutable Cache-Control headers.
 USER django
+RUN DJANGO_SECRET_KEY=build-time-placeholder \
+    python manage.py collectstatic --noinput
 
 EXPOSE 8000
 

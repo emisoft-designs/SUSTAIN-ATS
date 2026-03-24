@@ -6,6 +6,120 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.4.0] — 2026-03-24
+
+### Removed — Nginx; Added — WhiteNoise Static File Serving
+
+Nginx was removed from the entire workflow. It is incompatible with Google
+Cloud Run's managed networking model:
+- Cloud Run's ingress layer already handles TLS termination, HTTP/2, and
+  WebSocket upgrades — nginx would add a redundant latency hop.
+- Cloud Run has no shared volumes between replicas, making nginx's
+  `/static/` volume-serving pattern impossible.
+- The previous `collectstatic` Cloud Run Job wrote files to an ephemeral job
+  container that was immediately destroyed — static files were never present
+  in the web service replicas, breaking Django Admin, DRF Browsable API, and
+  drf-spectacular Swagger UI CSS/JS in production.
+
+WhiteNoise replaces all roles nginx played in the stack.
+
+---
+
+#### `pyproject.toml`
+
+##### Added
+- `whitenoise>=6.12.0` — production static-file server for ASGI/WSGI apps.
+  Serves pre-compressed, cache-busted files directly from the Daphne process
+  with zero additional infrastructure.
+
+---
+
+#### `config/settings.py`
+
+##### Changed — `MIDDLEWARE`
+- Added `whitenoise.middleware.WhiteNoiseMiddleware` immediately after
+  `django.middleware.security.SecurityMiddleware`. This position ensures
+  WhiteNoise intercepts `/static/` requests before any ORM or auth middleware
+  runs, keeping static-file latency as low as possible.
+
+##### Changed — `STORAGES`
+- Replaced bare `STATIC_ROOT` config with explicit `STORAGES` dict:
+  - `"staticfiles"` backend set to
+    `whitenoise.storage.CompressedManifestStaticFilesStorage`.
+  - This backend adds content-hash suffixes to filenames (cache-busting,
+    enables `Cache-Control: immutable`), pre-compresses `.gz` variants at
+    `collectstatic` time (replaces nginx `gzip_static`), and rewrites
+    references inside CSS/JS automatically.
+
+##### Added — Security header settings (replaces nginx `add_header` directives)
+- `SECURE_CONTENT_TYPE_NOSNIFF = True` — `X-Content-Type-Options: nosniff`.
+- `SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'` — `Referrer-Policy`.
+- `X_FRAME_OPTIONS = 'DENY'` — enforced by `XFrameOptionsMiddleware` (already
+  in `MIDDLEWARE`).
+- `SECURE_HSTS_SECONDS = 31536000` — 1-year HSTS (overridable via env var;
+  `SecurityMiddleware` ignores it unless the connection is HTTPS, so it is
+  safe to set unconditionally).
+- `SECURE_HSTS_INCLUDE_SUBDOMAINS` and `SECURE_HSTS_PRELOAD` — env-var
+  controlled; defaults `True` / `False` respectively.
+
+---
+
+#### `Dockerfile`
+
+##### Added — `collectstatic` during image build
+- `RUN DJANGO_SECRET_KEY=build-time-placeholder python manage.py collectstatic --noinput`
+  runs as the `django` user after all source is copied and the venv is ready.
+- Static files are baked into every image layer, so every Cloud Run replica
+  starts with the full static tree — no shared volume or separate job needed.
+- A dummy `SECRET_KEY` is safe here: `collectstatic` does not touch the
+  database, sign cookies, or make authenticated requests.
+
+---
+
+#### `.github/workflows/deploy.yml`
+
+##### Removed — Step 7: Collect static files (Cloud Run Job)
+- The `collectstatic-job-*` Cloud Run Job step has been deleted. Its output
+  was written to an ephemeral container that was destroyed immediately,
+  making the step a no-op in production. Static files are now in the image.
+
+##### Changed — Step numbering
+- Steps renumbered 7→7 (superadmin), 9→8 (web deploy), 10→9 (worker),
+  11→10 (beat), 12→11 (URLs) to reflect the removed step.
+
+##### Changed — Step 8 comment (Deploy to Cloud Run)
+- Updated `SKIP_STARTUP_COMMANDS` comment to reflect that `collectstatic`
+  is now a build-time operation, not a startup-time one.
+
+---
+
+#### `docker-compose.yaml`
+
+##### Changed
+- Header comment updated: nginx removed from service list; added explanation
+  that WhiteNoise serves static files and Cloud Run ingress handles routing.
+- Port comment on the `web` service updated for clarity.
+
+---
+
+#### `docker-compose.override.yaml`
+
+##### Changed
+- Removed stale "via nginx" access note from the dev-access comment block.
+  The single dev entry point is `http://localhost:8000/`.
+
+---
+
+#### `nginx/nginx.conf` — **Deleted**
+
+The entire `nginx/` directory has been removed from the repository.
+All configuration it provided is now handled by:
+- WhiteNoise (static files, gzip, cache-control)
+- Django `SecurityMiddleware` (security headers)
+- Cloud Run managed ingress (TLS, WebSocket, load balancing)
+
+---
+
 ## [2.3.0] — 2026-03-24
 
 ### Features & Bug Fixes — ApplicationVideo Migration, LLM Pipeline Hardening, WebSocket Auth Fix
