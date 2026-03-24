@@ -193,7 +193,7 @@ jobs:
             --set-env-vars "FRONTEND_URL=${{ secrets.FRONTEND_URL }}" \
             --set-env-vars "COOKIE_SECURE=True" \
             --set-env-vars "COOKIE_SAMESITE=None" \
-            --set-env-vars "SKIP_STARTUP_COMMANDS=true"
+            --set-env-vars "SKIP_STARTUP_COMMANDS=false"
 
       # ── 9. Deploy Celery worker ───────────────────────────────────────────────
       # min-instances=1: keeps at least one worker alive so in-flight Celery tasks
