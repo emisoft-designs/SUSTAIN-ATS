@@ -17,6 +17,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=ghcr.io/astral-sh/uv:0.10.9 /uv /bin/
 
+# Same reason as Dockerfile: force system Python so venv symlinks are valid
+# when copied to the runtime stage (both stages share python:3.13-slim).
+ENV UV_PYTHON_PREFERENCE=only-system
+
 COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-install-project --no-dev
@@ -51,8 +55,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 RUN useradd -m -u 1001 django
 
+COPY --from=ghcr.io/astral-sh/uv:0.10.9 /uv /bin/
+
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
+    UV_PYTHON_PREFERENCE=only-system \
     HF_HOME=/tmp/huggingface \
     TRANSFORMERS_CACHE=/tmp/huggingface
 

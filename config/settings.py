@@ -324,27 +324,50 @@ CELERY_TASK_SOFT_TIME_LIMIT = 240
 
 CELERY_BEAT_SCHEDULE = BEAT_SCHEDULE
 
+# Upstash requires TLS (rediss://).  Kombu emits a warning when rediss:// is
+# used without explicit SSL options.  ssl_cert_reqs=CERT_NONE keeps the
+# connection encrypted while skipping certificate verification — acceptable
+# for a managed service whose certs we trust implicitly.
+# These settings are ignored when REDIS URLs use plain redis://.
+import ssl as _ssl
+if CELERY_BROKER_URL.startswith("rediss://"):
+    CELERY_BROKER_USE_SSL = {"ssl_cert_reqs": _ssl.CERT_NONE}
+if CELERY_RESULT_BACKEND.startswith("rediss://"):
+    CELERY_REDIS_BACKEND_USE_SSL = {"ssl_cert_reqs": _ssl.CERT_NONE}
+
 # ---------------------------------------------------------------------------
 # Cache (Redis)
 # ---------------------------------------------------------------------------
+_CACHE_LOCATION = os.getenv("REDIS_CACHE_URL", f"{_REDIS_BASE}/2")
+_CACHE_OPTIONS: dict = {"CLIENT_CLASS": "django_redis.client.DefaultClient"}
+if _CACHE_LOCATION.startswith("rediss://"):
+    _CACHE_OPTIONS["CONNECTION_POOL_KWARGS"] = {"ssl_cert_reqs": _ssl.CERT_NONE}
+
 CACHES = {
-    'default': {
-        'BACKEND': 'django_redis.cache.RedisCache',
-        'LOCATION': os.getenv("REDIS_CACHE_URL", f"{_REDIS_BASE}/2"),
-        'OPTIONS': {'CLIENT_CLASS': 'django_redis.client.DefaultClient'},
-        'TIMEOUT': 300,
+    "default": {
+        "BACKEND": "django_redis.cache.RedisCache",
+        "LOCATION": _CACHE_LOCATION,
+        "OPTIONS": _CACHE_OPTIONS,
+        "TIMEOUT": 300,
     }
 }
 
 # ---------------------------------------------------------------------------
 # Django Channels
 # ---------------------------------------------------------------------------
+_CHANNELS_URL = os.getenv("REDIS_CHANNELS_URL", f"{_REDIS_BASE}/3")
+# channels_redis accepts a host dict so we can pass ssl options alongside the URL.
+_CHANNELS_HOST: dict | str = (
+    {"address": _CHANNELS_URL, "ssl": True, "ssl_cert_reqs": _ssl.CERT_NONE}
+    if _CHANNELS_URL.startswith("rediss://")
+    else _CHANNELS_URL
+)
+
 CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
         "CONFIG": {
-            # Use a dedicated DB for channels — DB 2 is reserved for cache
-            "hosts": [os.getenv("REDIS_CHANNELS_URL", f"{_REDIS_BASE}/3")]
+            "hosts": [_CHANNELS_HOST],
         },
     }
 }
