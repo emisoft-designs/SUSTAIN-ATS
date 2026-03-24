@@ -9,6 +9,118 @@ Version numbers are kept in sync with the server releases they are paired with:
 
 ---
 
+## [2.3.0] — 2026-03-24
+
+### Features & Bug Fixes — ApplicationVideo Domain Sync, Error Surfacing, API Client Fix
+
+Mirrors server v2.3.0: `CandidateVideo` removed from the client; `ApplicationVideo`
+wired end-to-end (types → service → hooks → query keys). Three bugs fixed:
+profile data disconnect (error message propagation), bio generation failure
+(null-handling), and CV WebSocket disconnect message (cookie default).
+
+---
+
+#### `types/candidate.types.ts`
+
+##### Removed
+- `CandidateVideo` interface — model deleted on the server.
+- `CandidateVideoPayload` interface.
+- `videos: CandidateVideo[]` field from `CandidateProfile`.
+
+##### Added
+- `harmonized_cv_url: string` field on `CandidateProfile` — previously cast as
+  `(profile as any).harmonized_cv_url`; now properly typed.
+
+---
+
+#### `types/applications.types.ts`
+
+##### Added
+- `ApplicationVideoType = 'intro' | 'assessment'` — mirrors `ApplicationVideo.video_type`
+  choices on the server.
+- `ApplicationVideo` interface — full shape returned by the server:
+  `id`, `application`, `video_type`, `video_url`, `duration_sec`, `transcript`,
+  `ai_score`, `ai_feedback`, `reviewed`, `created_at`, `updated_at`.
+- `ApplicationVideoPayload` interface — subset accepted on create:
+  `video_type`, `video_url`, `duration_sec?`.
+
+---
+
+#### `services/candidate.service.ts`
+
+##### Removed
+- `CandidateVideo` and `CandidateVideoPayload` imports.
+- `listVideos()`, `uploadVideo()`, and `deleteVideo()` methods — replaced by
+  `ApplicationVideoService` methods in `applications.service.ts`.
+
+---
+
+#### `services/applications.service.ts`
+
+##### Added
+- `ApplicationVideo` and `ApplicationVideoPayload` imports from
+  `types/applications.types.ts`.
+- `listApplicationVideos(applicationId: string)` — `GET /applications/{id}/videos/`.
+- `submitApplicationVideo(applicationId: string, data: ApplicationVideoPayload)` —
+  `POST /applications/{id}/videos/`.
+
+---
+
+#### `constants/index.ts`
+
+##### Changed — `QUERY_KEYS`
+- Removed `videos` and `video` keys from the `candidates` namespace.
+- Added to the `applications` namespace:
+  - `videos: (applicationId) => ['applications', 'videos', applicationId]`
+  - `video:  (applicationId, videoId) => ['applications', 'videos', applicationId, videoId]`
+
+---
+
+#### `hooks/use-candidates.ts`
+
+##### Removed
+- `CandidateVideoPayload` import.
+- `useCandidateVideos()`, `useUploadVideo()`, and `useDeleteVideo()` hooks.
+
+---
+
+#### `hooks/use-applications.ts`
+
+##### Added
+- `ApplicationVideoPayload` import.
+- `useApplicationVideos(applicationId)` — React Query `useQuery` backed by
+  `applicationsService.listApplicationVideos`. Enabled only when `applicationId`
+  is truthy.
+- `useSubmitApplicationVideo()` — `useMutation` backed by
+  `applicationsService.submitApplicationVideo`. `onSuccess` invalidates
+  `QUERY_KEYS.applications.videos(applicationId)` so the list refreshes
+  automatically after a successful upload.
+
+---
+
+#### `lib/api-client.ts`
+
+##### Fixed — `normalizeError` message priority
+- `normalizeError` now checks `data.message` before `data.detail`.
+  `ActionResponseMixin` (used by all backend viewsets) returns
+  `{status, message}` — not DRF's default `{detail}` shape. Previously the
+  error message was silently dropped and replaced by the generic Axios message.
+- Priority order: `data.message` → `data.detail` → `error.message` →
+  `"An unexpected error occurred"`.
+
+---
+
+#### `components/candidate/profile.tsx`
+
+##### Fixed — bio generation error surfacing
+- `onError` handler in the generate-bio mutation now surfaces `err?.message`
+  in the toast notification. Previously showed the generic fallback for all
+  failures including actionable 400 responses (e.g. "profile needs more data").
+- Removed `(profile as any).harmonized_cv_url` cast — field is now typed on
+  `CandidateProfile`.
+
+---
+
 ## [2.2.0] — 2026-03-24
 
 ### Security — BFF Authentication & Transport Architecture

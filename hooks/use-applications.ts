@@ -3,7 +3,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { applicationsService } from "@/services/applications.service"
 import { QUERY_KEYS, STALE_TIMES } from "@/constants"
-import type { ApplicationFilters, Application, StageAdvancePayload, RecruiterDecisionPayload } from "@/types/applications.types"
+import type { ApplicationFilters, Application, ApplicationVideoPayload, StageAdvancePayload, RecruiterDecisionPayload } from "@/types/applications.types"
 import type { ApplicationCreatePayload } from "@/services/applications.service"
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -159,6 +159,41 @@ export function useWithdrawApplication() {
         onSuccess: (_data, id) => {
             queryClient.invalidateQueries({ queryKey: QUERY_KEYS.applications.detail(id) })
             queryClient.invalidateQueries({ queryKey: QUERY_KEYS.applications.all })
+        },
+    })
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Application videos
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** List all videos submitted for a given application. */
+export function useApplicationVideos(applicationId: string) {
+    return useQuery({
+        queryKey:  QUERY_KEYS.applications.videos(applicationId),
+        queryFn:   () => applicationsService.listApplicationVideos(applicationId),
+        enabled:   !!applicationId,
+        staleTime: STALE_TIMES.MEDIUM,
+    })
+}
+
+/**
+ * Submit a video for an application.
+ * The server enforces that the application is at stage 'video_intro' or 'assessment'
+ * and that the submitter owns the application.
+ */
+export function useSubmitApplicationVideo() {
+    const queryClient = useQueryClient()
+    return useMutation({
+        mutationFn: ({
+            applicationId,
+            data,
+        }: {
+            applicationId: string
+            data: ApplicationVideoPayload
+        }) => applicationsService.submitApplicationVideo(applicationId, data),
+        onSuccess: (_video, { applicationId }) => {
+            queryClient.invalidateQueries({ queryKey: QUERY_KEYS.applications.videos(applicationId) })
         },
     })
 }

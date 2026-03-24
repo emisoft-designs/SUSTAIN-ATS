@@ -807,9 +807,9 @@ export default function CandidateProfilePage() {
                       </Button>
                     </a>
                     {/* Download the LLM-harmonized CV if available, otherwise the uploaded one */}
-                    <a href={(profile as any).harmonized_cv_url || profile.resume_url} download>
+                    <a href={profile.harmonized_cv_url || profile.resume_url} download>
                       <Button size="sm" variant="outline" className="h-6 text-[10px] gap-1 px-2">
-                        <Download className="w-2.5 h-2.5" />{(profile as any).harmonized_cv_url ? 'Download CV' : 'Download'}
+                        <Download className="w-2.5 h-2.5" />{profile.harmonized_cv_url ? 'Download CV' : 'Download'}
                       </Button>
                     </a>
                     <Button size="sm" variant="outline" className="h-6 text-[10px] gap-1 px-2"
@@ -917,7 +917,9 @@ export default function CandidateProfilePage() {
                       if (resp?.data?.bio) handleField('bio', resp.data.bio)
                       toast.success('Professional summary generated!')
                     },
-                    onError: () => toast.error('Failed to generate summary. Please try again.'),
+                    onError: (err: any) => toast.error(
+                      err?.message || 'Failed to generate summary. Please try again.'
+                    ),
                   })
                 }}
               >

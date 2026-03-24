@@ -291,9 +291,13 @@ class ApiClient {
     status: number;
     data: unknown;
   } {
+    const data = error.response?.data as Record<string, string> | undefined;
     return {
+      // Check the backend's ActionResponseMixin shape first ({status, message}),
+      // then DRF's default detail field, then the Axios network-level message.
       message:
-        (error.response?.data as Record<string, string>)?.detail ||
+        data?.message ||
+        data?.detail ||
         error.message ||
         "An unexpected error occurred",
       status: error.response?.status || 500,

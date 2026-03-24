@@ -4,22 +4,27 @@ import { PaginatedResponse } from "@/types/common.types"
 import {
     Application,
     ApplicationFilters,
+    ApplicationVideo,
+    ApplicationVideoPayload,
     StageAdvancePayload,
     RecruiterDecisionPayload,
 } from "@/types/applications.types"
 import { CandidateVerification } from "@/types/candidate.types"
 
 // ─── Route map ────────────────────────────────────────────────────────────────
-// GET    /api/v1/applications/                    list
-// POST   /api/v1/applications/                    create (candidate)
-// GET    /api/v1/applications/{id}/               retrieve
-// PATCH  /api/v1/applications/{id}/               update
-// DELETE /api/v1/applications/{id}/               delete
-// POST   /api/v1/applications/{id}/advance/       advance pipeline stage (internal)
-// GET    /api/v1/applications/{id}/verification/  candidate verification status (internal)
-// POST   /api/v1/applications/{id}/recheck-verification/ manual re-check (internal)
-// POST   /api/v1/applications/{id}/decide/        recruiter approve/reject (recruiter/admin)
-// POST   /api/v1/applications/{id}/withdraw/      candidate withdraws own application
+// GET    /api/v1/applications/                              list
+// POST   /api/v1/applications/                              create (candidate)
+// GET    /api/v1/applications/{id}/                         retrieve
+// PATCH  /api/v1/applications/{id}/                         update
+// DELETE /api/v1/applications/{id}/                         delete
+// POST   /api/v1/applications/{id}/advance/                 advance pipeline stage (internal)
+// GET    /api/v1/applications/{id}/verification/            candidate verification status (internal)
+// POST   /api/v1/applications/{id}/recheck-verification/    manual re-check (internal)
+// POST   /api/v1/applications/{id}/decide/                  recruiter approve/reject (recruiter/admin)
+// POST   /api/v1/applications/{id}/withdraw/                candidate withdraws own application
+// ── Application videos (stage-gated: video_intro | assessment) ────────────────
+// GET    /api/v1/applications/{id}/videos/                  list submitted videos
+// POST   /api/v1/applications/{id}/videos/                  submit a video (candidate only)
 
 export interface ApplicationCreatePayload {
     job: string       // Job UUID
@@ -102,5 +107,24 @@ export const applicationsService = {
     /** Candidate withdraws their own application. */
     async withdrawApplication(id: string): Promise<{ message: string }> {
         return apiClient.post(`/applications/${id}/withdraw/`)
+    },
+
+    // ── Application videos ────────────────────────────────────────────────────
+
+    /** List all videos submitted for this application. */
+    async listApplicationVideos(applicationId: string): Promise<ApplicationVideo[]> {
+        return apiClient.get(`/applications/${applicationId}/videos/`)
+    },
+
+    /**
+     * Submit a video for an application.
+     * Only accepted at stage 'video_intro' or 'assessment'.
+     * The server enforces the stage gate and candidate ownership.
+     */
+    async submitApplicationVideo(
+        applicationId: string,
+        data: ApplicationVideoPayload,
+    ): Promise<ApplicationVideo> {
+        return apiClient.post(`/applications/${applicationId}/videos/`, data)
     },
 }

@@ -83,3 +83,29 @@ export interface RecruiterDecisionPayload {
   decision: 'approved' | 'rejected' | 'shortlisted'
   notes?: string
 }
+
+// ── Application videos ────────────────────────────────────────────────────────
+// Matches ApplicationVideoSerializer.  Submissions are only accepted when the
+// application is at stage 'video_intro' or 'assessment'.
+
+export type ApplicationVideoType = 'intro' | 'assessment'
+
+export interface ApplicationVideo {
+  id: string
+  application: string         // Application UUID (read-only, set by server)
+  video_type: ApplicationVideoType
+  video_url: string
+  duration_sec: number
+  transcript: string          // Populated by AI pipeline after submission
+  ai_score: number | null     // Populated by AI pipeline
+  ai_feedback: Record<string, unknown>
+  reviewed: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface ApplicationVideoPayload {
+  video_type: ApplicationVideoType
+  video_url: string
+  duration_sec?: number
+}

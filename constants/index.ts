@@ -81,8 +81,6 @@ export const QUERY_KEYS = {
     project:        (id: string)           => ["candidates", "projects",  id]      as const,
     certifications: ()                     => ["candidates", "certifications"]     as const,
     certification:  (id: string)           => ["candidates", "certifications", id] as const,
-    videos:         ()                     => ["candidates", "videos"]             as const,
-    video:          (id: string)           => ["candidates", "videos",    id]      as const,
     cvData:         ()                     => ["candidates", "cvData"]             as const,
   },
 
@@ -112,10 +110,12 @@ export const QUERY_KEYS = {
 
   // ── Applications ───────────────────────────────────────────────────────────
   applications: {
-    all:          ["applications"]                                                         as const,
-    list:         (f?: ApplicationFilters) => ["applications", "list",         f]         as const,
-    detail:       (id: string)             => ["applications", "detail",       id]        as const,
-    verification: (id: string)             => ["applications", "verification", id]        as const,
+    all:          ["applications"]                                                          as const,
+    list:         (f?: ApplicationFilters) => ["applications", "list",         f]          as const,
+    detail:       (id: string)             => ["applications", "detail",       id]         as const,
+    verification: (id: string)             => ["applications", "verification", id]         as const,
+    videos:       (applicationId: string)  => ["applications", "videos",       applicationId] as const,
+    video:        (applicationId: string, videoId: string) => ["applications", "videos", applicationId, videoId] as const,
   },
 
   // ── Interviews ─────────────────────────────────────────────────────────────

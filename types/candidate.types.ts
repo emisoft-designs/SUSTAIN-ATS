@@ -72,19 +72,6 @@ export interface CandidateLanguage {
   proficiency: LanguageProficiency
 }
 
-export interface CandidateVideo {
-  id: string
-  application: string | null  // Application UUID or null
-  video_type: "intro" | "assessment"
-  video_url: string
-  duration_sec: number
-  transcript?: string
-  ai_score: number | null
-  ai_feedback: Record<string, unknown> | null
-  reviewed: boolean
-  created_at: string
-}
-
 // ── Main profile ──────────────────────────────────────────────────────────────
 
 export interface CandidateProfile {
@@ -103,6 +90,7 @@ export interface CandidateProfile {
   total_experience_years: number
   resume_url: string
   cover_letter_url: string
+  harmonized_cv_url: string   // LLM-generated ATS-optimised CV; empty string until generated
   is_open_to_work: boolean
   notice_period_days: number
   profile_completed: boolean
@@ -113,7 +101,6 @@ export interface CandidateProfile {
   projects: Project[]
   certifications: Certification[]
   languages: CandidateLanguage[]
-  videos: CandidateVideo[]
   // Verification
   verification_status: VerificationStatus
   created_at: string
@@ -256,13 +243,6 @@ export interface CertificationPayload {
 export interface CandidateLanguagePayload {
   language: string
   proficiency: LanguageProficiency
-}
-
-export interface CandidateVideoPayload {
-  video_url: string
-  video_type?: "intro" | "assessment"
-  duration_sec?: number
-  application?: string | null
 }
 
 // ── CV upload / processing ────────────────────────────────────────────────────

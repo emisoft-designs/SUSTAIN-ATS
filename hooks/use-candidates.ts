@@ -19,7 +19,6 @@ import type {
     ProjectPayload,
     CertificationPayload,
     CandidateLanguagePayload,
-    CandidateVideoPayload,
 } from "@/types/candidate.types"
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -374,38 +373,6 @@ export function useDeleteLanguage() {
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: QUERY_KEYS.candidates.languages() })
             queryClient.invalidateQueries({ queryKey: QUERY_KEYS.candidates.myProfile() })
-        },
-    })
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Videos
-// ─────────────────────────────────────────────────────────────────────────────
-
-export function useCandidateVideos() {
-    return useQuery({
-        queryKey:  QUERY_KEYS.candidates.videos(),
-        queryFn:   () => candidateService.listVideos(),
-        staleTime: STALE_TIMES.MEDIUM,
-    })
-}
-
-export function useUploadVideo() {
-    const queryClient = useQueryClient()
-    return useMutation({
-        mutationFn: (data: CandidateVideoPayload) => candidateService.uploadVideo(data),
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: QUERY_KEYS.candidates.videos() })
-        },
-    })
-}
-
-export function useDeleteVideo() {
-    const queryClient = useQueryClient()
-    return useMutation({
-        mutationFn: (id: string) => candidateService.deleteVideo(id),
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: QUERY_KEYS.candidates.videos() })
         },
     })
 }

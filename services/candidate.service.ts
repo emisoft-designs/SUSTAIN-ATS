@@ -9,8 +9,6 @@ import {
     CandidateSkillUpdatePayload,
     CandidateVerification,
     CandidateVerificationSummary,
-    CandidateVideo,
-    CandidateVideoPayload,
     CandidateLanguage,
     CandidateLanguagePayload,
     Certification,
@@ -47,8 +45,6 @@ import {
 // GET|PATCH|DELETE /api/v1/candidates/certifications/{id}/
 // GET|POST /api/v1/candidates/languages/
 // GET|PATCH|DELETE /api/v1/candidates/languages/{id}/
-// GET|POST /api/v1/candidates/videos/
-// GET|PATCH|DELETE /api/v1/candidates/videos/{id}/
 // ── Verification ──────────────────────────────────────────────────────────────
 // GET  /api/v1/candidates/verifications/               (admin) list
 // GET  /api/v1/candidates/verifications/{id}/          (admin) retrieve
@@ -206,20 +202,6 @@ export const candidateService = {
 
     async deleteLanguage(id: string): Promise<void> {
         return apiClient.delete(`/candidates/languages/${id}/`)
-    },
-
-    // ── Videos ───────────────────────────────────────────────────────────────
-
-    async listVideos(): Promise<CandidateVideo[]> {
-        return apiClient.get("/candidates/videos/")
-    },
-
-    async uploadVideo(data: CandidateVideoPayload): Promise<CandidateVideo> {
-        return apiClient.post("/candidates/videos/", data)
-    },
-
-    async deleteVideo(id: string): Promise<void> {
-        return apiClient.delete(`/candidates/videos/${id}/`)
     },
 
     // ── Verification (internal staff) ─────────────────────────────────────────
