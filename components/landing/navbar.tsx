@@ -26,7 +26,7 @@ export default function Navbar() {
   const handleDashboardRedirect = () => {
     if (!user) { router.push('/sign-in'); return; }
     const base = ROLE_ROUTES[user.role] ?? '/candidate/';
-    router.push(`${base}${user.id}/dashboard`);
+    router.push(`${base}${user.id}/`);
   };
 
   return (
@@ -62,7 +62,7 @@ export default function Navbar() {
           {["about", "how-it-works", "impact", "eligibility"].map((section) => (
             <a
               key={section}
-              href={`#${section}`}
+              href={`/#${section}`}
               className="text-sm text-muted-foreground hover:text-foreground transition-colors capitalize"
             >
               {section.replace(/-/g, " ")}
