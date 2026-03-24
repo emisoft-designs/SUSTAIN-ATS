@@ -6,6 +6,34 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.2.1] — 2026-03-24
+
+### Security — `session_exp` Cookie for Proactive Token Refresh
+
+#### `apps/users/views.py`
+
+##### Added — `SESSION_EXP_COOKIE`
+- New module-level constant `SESSION_EXP_COOKIE = "session_exp"`.
+  Name must stay in sync with the matching constant in the frontend `api-client.ts`.
+
+##### Changed — `_set_auth_cookies`
+- Now writes a third cookie `session_exp` alongside the two JWT cookies.
+  `session_exp` is a **non-httpOnly** Unix timestamp (seconds since epoch)
+  representing the access-token expiry. It carries no token material — only the
+  expiry instant — so making it readable by JavaScript is safe.
+- The frontend reads `session_exp` to pre-emptively call `/auth/refresh/` when
+  fewer than 5 minutes remain, eliminating the `401 → refresh → retry` cycle
+  visible to the user. See [client `api-client.ts` proactive interceptor].
+- Cookie attributes: `httponly=False`, `secure` mirrors `COOKIE_SECURE` (i.e.
+  `True` in production, `False` in local dev), `samesite=Lax`, `max_age=ACCESS_TTL`.
+
+##### Changed — `_clear_auth_cookies`
+- Now also deletes `session_exp` alongside `access_token` and `refresh_token`
+  on logout/token invalidation, so the frontend proactive-refresh interceptor
+  stops triggering immediately after the user signs out.
+
+---
+
 ## [2.2.0] — 2026-03-24
 
 ### Security — Backend-for-Frontend (BFF) Authentication Architecture
