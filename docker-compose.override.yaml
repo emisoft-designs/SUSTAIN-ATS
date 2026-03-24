@@ -22,7 +22,9 @@ services:
     command: dev
     volumes:
       - .:/app
-      - /app/.venv
+      - /app/.venv         # preserve container's installed packages (not overwritten by bind-mount)
+      - /app/logs          # owned by django in the image — shadow bind-mount so the process can write
+      - /app/staticfiles   # owned by django in the image — shadow bind-mount for collectstatic
     environment:
       DEBUG: "True"
       # Cookie flags for local dev (HTTP, same-origin localhost).
@@ -37,4 +39,5 @@ services:
   celery:
     volumes:
       - .:/app
-      - /app/.venv
+      - /app/.venv         # preserve container's installed packages
+      - /app/logs          # owned by django in the image — writable log directory

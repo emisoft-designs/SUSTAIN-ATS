@@ -173,11 +173,16 @@ class Command(BaseCommand):
             os.execvp('daphne', daphne_cmd)
 
     def _start_worker(self, concurrency: int):
+        # Start the health server FIRST so Cloud Run's startup health check passes
+        # immediately.  Model preloading can take 30–90 s on a cold start; if the
+        # health server only starts after preloading finishes, Cloud Run times out
+        # waiting for port 8000 and kills the revision.
+        _start_health_server()
+
         self.stdout.write("[start] Preloading ML models...")
-        call_command('preload_models')  
+        call_command('preload_models')
 
         self.stdout.write(f"[start] Starting Celery worker (concurrency={concurrency})...")
-        _start_health_server()
         proc = subprocess.run([
             'celery', '-A', 'config.celery', 'worker',
             '--loglevel=info',
