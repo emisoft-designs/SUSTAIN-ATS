@@ -11,12 +11,14 @@
  *   `user_role` — written by apiClient.setUserRole(role)
  *   `user_id`   — written by apiClient.setUserId(id)
  *
- * Both cookies are restored from localStorage on every page reload via
- * apiClient.syncCookies(), and erased on logout via apiClient.clearTokens().
+ * Both are Max-Age=7 days cookies so they persist across page reloads and
+ * browser restarts for the same duration as the session.  They are erased
+ * on logout via apiClient.clearTokens().  No localStorage is involved —
+ * routing cookies are written directly as document.cookie entries.
  *
- * Cookie chain:
+ * Cookie lifecycle:
  *   Login        → setUserRole(role) + setUserId(id)  → writes both cookies
- *   Page reload  → syncCookies()                      → restores both from localStorage
+ *   Page reload  → cookies persist via Max-Age (no restore step needed)
  *   Logout       → clearTokens()                      → erases both cookies
  *
  * URL patterns (all roles are ID-scoped):
