@@ -6,6 +6,78 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.1.1] — 2026-03-24
+
+### Deployment Hotfixes & Infrastructure
+
+#### Docker / Build
+
+##### Fixed
+- **Python 3.13** — upgraded `Dockerfile` and `Dockerfile.worker` from `python:3.11-slim` to
+  `python:3.13-slim`. Django 6.0.3 (pinned in `uv.lock`) requires Python ≥ 3.12; the 3.11 base
+  caused `No module named 'django'` on every container start.
+- **uv managed-Python venv dangling symlinks** — added `ENV UV_PYTHON_PREFERENCE=only-system` to
+  both builder stages. Without this flag uv downloads its own CPython to
+  `~/.local/share/uv/python/cpython-3.13.x-…/` and symlinks the venv to that path. The path
+  does not exist in the runtime stage, making every `python` invocation fail.
+  `only-system` forces uv to use `/usr/local/bin/python3.13` from the base image, which exists in
+  both stages.
+- **`/app/logs` and `/app/staticfiles` owned by root** — `RUN mkdir -p …` in the runtime stage
+  runs as root after the `COPY --chown=django:django` layer, because these directories are not
+  present in the builder image and therefore not included in the COPY. Added
+  `chown -R django:django` after mkdir so the `django` process (uid 1001) can write to them.
+- **`/tmp/huggingface/hub` permission denied** (Dockerfile.worker) — same root-ownership issue
+  for the HuggingFace model cache directory. Fixed with explicit `chown`.
+
+#### docker-compose
+
+##### Fixed
+- **`PermissionError: /app/logs/ats.log`** in all local containers — the `.:/app` bind-mount in
+  `docker-compose.override.yaml` overwrites the entire `/app` tree with the Windows host
+  filesystem (not owned by uid 1001). Added anonymous volumes `- /app/logs` and
+  `- /app/staticfiles` that shadow the bind-mount with Docker-managed directories that respect
+  the image's ownership.
+- **Local DNS failures (`Temporary failure in name resolution: refined-katydid-36420.upstash.io`)**
+  — containers in `docker compose up` tried to reach Upstash over the network; added
+  `REDIS_URL: "redis://redis:6379"` override for `web`, `celery`, and `celery-beat` in
+  `docker-compose.override.yaml` so all services use the local `redis` container in dev.
+
+#### Settings / Redis
+
+##### Fixed
+- **`ResponseError: Only 0th database is supported! Selected DB: 2`** (login 500) — Upstash
+  supports only database 0. Default fallback URLs had `/1` (Celery results), `/2` (cache/DRF
+  throttling), and `/3` (Django Channels) db suffixes. All defaults changed to `/0`.
+- **Celery SSL warning** (`Secure redis scheme specified (rediss) with no ssl options`) — added
+  `CELERY_BROKER_USE_SSL` and `CELERY_REDIS_BACKEND_USE_SSL` with `ssl_cert_reqs=CERT_NONE`
+  when the respective URLs start with `rediss://`.
+
+#### Celery Beat
+
+##### Fixed
+- **Beat restart loop** — the default celerybeat schedule file path (`celerybeat-schedule`) is
+  relative to the working directory (`/app`). In dev, `/app` is a bind-mounted Windows filesystem
+  not writable by the `django` user (uid 1001). Added `--schedule /tmp/celerybeat-schedule` to
+  the beat command in `start.py`; `/tmp` is always writable.
+
+#### Cloud Run Health Check
+
+##### Fixed
+- **Worker health check timeout** — `_start_health_server()` was called after
+  `call_command('preload_models')`, which takes 30–90 s on a cold start. Cloud Run times out
+  waiting for port 8000 before model loading finishes and kills the revision. Moved
+  `_start_health_server()` to before the preload call so Cloud Run health checks pass immediately.
+
+#### Database Migrations
+
+##### Added
+- `apps/users/migrations/0002_account_users_pending_deletion_idx.py` — composite DB index on
+  `(is_pending_deletion, deletion_scheduled_at)` added to the `Account` model. The daily
+  `cleanup_pending_deletions` Celery task filters both columns together; without this index
+  Postgres performs a full table scan on every run.
+
+---
+
 ## [2.1.0] — 2026-03-23
 
 ### CI/CD & Infrastructure
