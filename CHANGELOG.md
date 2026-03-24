@@ -6,6 +6,103 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.6.1] — 2026-03-24
+
+### Fixed — `create_superadmin`: upsert instead of silent skip
+
+**Problem**: The command used `if Account.objects.filter(email=email).exists(): return`, which silently aborted if the email was already in Django's database — even if that account had an unusable password and `is_staff=False`.
+
+Two real-world triggers:
+1. The admin email had previously authenticated through the application's Supabase JWT flow. `SupabaseJWTAuthentication._get_or_create_user()` auto-created the Account row with `set_unusable_password()` and `is_staff=False`. The command then found the email and skipped, leaving an account that cannot log into `/admin/`.
+2. A prior run of the command failed partway through (e.g. missing env vars). A re-run with correct vars still skipped because the email already existed in the DB.
+
+**Fix**: Before skipping, the command now verifies whether the existing account is *fully and correctly configured* (`is_staff=True`, `is_superuser=True`, usable password, `role=super_admin`). If any attribute is missing or wrong, it repairs the account in-place (upsert). Only a fully-configured superadmin triggers the skip path.
+
+#### `core/management/commands/create_superadmin.py`
+
+- Replaced blind email-exists check with a `needs_repair` evaluation
+- On repair: sets `is_staff`, `is_superuser`, `role`, `first_name`, `last_name`, calls `set_password()`, saves with explicit `update_fields`
+- On skip: logs "already exists and is correctly configured" (previously just "already exists")
+
+#### `.github/workflows/deploy.yml`
+
+- Confirmed `SKIP_STARTUP_COMMANDS=true` in the main Cloud Run service deploy (step 8). Migrate and create_superadmin are handled by dedicated Cloud Run Jobs in steps 6–7; re-running them on every container cold-start would add latency and risk race conditions during rolling deployments.
+
+---
+
+## [2.6.0] — 2026-03-24
+
+### Added — `apps/assistant`: AI Assistant intelligence layer
+
+Introduces a dedicated `apps/assistant` Django app to replace the ad-hoc `AssistantChatView` that lived in `apps/chats`. The assistant is now a first-class service with persistent sessions, knowledge management, and escalation handling.
+
+#### Models (`apps/assistant/models.py`)
+
+- **`KnowledgeDocument`** — admin-uploaded Markdown files stored in Supabase storage. One document is active at a time. Includes `cached_content` (populated on first load), `version`, `notes`, and a FK to the uploading admin.
+- **`AssistantSession`** — persisted conversation sessions keyed by `session_id`. Tracks `user_type` (visitor/candidate/recruiter/admin), `message_count`, `escalated` flag, and `knowledge_version`.
+- **`EscalationTicket`** — created automatically when the LLM signals it cannot answer (`[ESCALATE]`). Carries `reason`, `status` (open/in_review/resolved/closed), `original_question`, `context_snapshot` (JSON), `user_email`, `assigned_to`, `resolution_notes`, and `resolved_at`.
+
+#### Knowledge service (`apps/assistant/knowledge.py`)
+
+- `KnowledgeService.load_context()` — loading priority: module-level in-memory cache → active DB document (fetched from Supabase URL via `UnstructuredMarkdownLoader` or plain `requests`) → `FALLBACK_KNOWLEDGE` constant.
+- `FALLBACK_KNOWLEDGE` — comprehensive embedded Markdown (~200 lines) covering all roles, the Supabase JWT auth flow, candidate workflow (8 pipeline stages), recruiter/admin workflows, notification system, real-time chat, AI features, navigation map, and troubleshooting table. Serves as the bootstrap context until an admin uploads a refined document.
+- `KnowledgeService.activate(doc_id)` — atomically deactivates the previous active document, activates the selected one, and invalidates the module cache.
+- `KnowledgeService.invalidate_cache()` / `get_version()` — cache management helpers.
+- Truncates loaded content to `MAX_CONTEXT_CHARS = 14 000` characters before injection into the system prompt.
+
+#### System prompt (`apps/assistant/prompts.py`)
+
+- `build_system_prompt(*, user, knowledge_context, live_context)` — constructs the full system prompt from:
+  - Core identity and behaviour rules (no-fabrication policy, intent clarification, scope restriction, format rules)
+  - `PLATFORM KNOWLEDGE DOCUMENT` block (injected knowledge context)
+  - Role-specific block via `_build_role_block(user)`:
+    - **Visitor** — strict auth boundary; will not answer personal data questions; directs to sign in
+    - **Candidate** — can discuss profile, match score, applications; defers deep account actions to dashboard
+    - **Recruiter** — can see pipeline summary; must not reveal individual candidate personal data beyond provided context
+    - **Admin / Super Admin** — platform-wide context; elevated access
+    - **Interviewer / Board** — knowledge-doc guidance only; no live context
+  - Escalation protocol: if the assistant cannot answer it must respond with the exact token `[ESCALATE]` followed by a summary
+
+#### Assistant service (`apps/assistant/services.py`)
+
+- `AssistantService.reply(*, message, session_id, user)` — main orchestrator:
+  1. Load knowledge via `KnowledgeService`
+  2. Fetch live DB context (role-scoped read-only queries)
+  3. Build system prompt
+  4. Invoke LLM via LangChain `init_chat_model()` (model from `LLM_MODEL` env var, default `google_genai:gemini-2.5-flash`)
+  5. Detect `[ESCALATE]` in response; if present, create `EscalationTicket` and notify all admin/super_admin users via `NotificationService` (HIGH priority)
+  6. Upsert `AssistantSession` and increment `message_count`
+  7. Return `{reply, escalated, session_id}`
+- `_candidate_context` — profile summary + last 5 applications with stage/status
+- `_recruiter_context` — active job count + pipeline stage counts scoped to their jobs
+- `_admin_context` — platform totals: active users, active jobs, total applications, full stage breakdown
+
+#### Views (`apps/assistant/views.py`)
+
+- **`AssistantChatView`** (`AllowAny`) — `POST /api/v1/assistant/chat/`. Validates input, guards on missing `GOOGLE_API_KEY`, delegates to `AssistantService`. Returns `{message, escalated}`.
+- **`KnowledgeDocumentViewSet`** (`IsAdminUser`) — full CRUD + `activate/` action + `active/` list action.
+- **`EscalationTicketViewSet`** (`IsAdminUser`) — GET + PATCH only (no manual creation). `PATCH` auto-sets `resolved_at` when status changes to `resolved`. `open/` action lists all open/in-review tickets.
+- **`AssistantSessionViewSet`** (`IsAdminUser`) — read-only analytics.
+
+#### Wiring
+
+- `config/settings.py` — `"apps.assistant"` added to `LOCAL_APPS`
+- `config/urls.py` — `path(f'{API_V1}assistant/', include('apps.assistant.urls', namespace='assistant'))`
+- `apps/assistant/urls.py` — `app_name = "assistant"` set; router registers `knowledge/`, `escalations/`, `sessions/`; `chat/` is a standalone `APIView` path
+- `apps/assistant/migrations/0001_initial.py` — migration applied
+
+#### Migration from `apps/chats`
+
+- Entire `AssistantChatView` class (including `_build_system_prompt` and `_fetch_context` helpers) removed from `apps/chats/views.py`
+- `AssistantChatView` import and `path('assistant/', ...)` route removed from `apps/chats/urls.py`
+- `apps/chats` now handles only `ChatRoom` / chat message functionality
+
+#### Frontend proxy update
+
+- `client/app/api/chat/route.ts` — upstream URL updated from `/api/v1/chat/assistant/` to `/api/v1/assistant/chat/` to match the new endpoint
+
+---
+
 ## [2.5.0] — 2026-03-24
 
 ### Changed — AI Assistant: Intent Clarification & Auth-Boundary Enforcement

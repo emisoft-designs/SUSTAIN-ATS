@@ -112,9 +112,10 @@ server/
 ├── core/
 │   └── management/
 │       └── commands/
-│           ├── start.py         # Docker entrypoint command (web | worker | beat)
-│           ├── wait_for_db.py   # DB probe — retries before crashing
-│           └── runserver.py     # Overrides Django runserver to wait for DB first
+│           ├── start.py              # Docker entrypoint command (web | worker | beat)
+│           ├── create_superadmin.py  # Idempotent superadmin upsert
+│           ├── wait_for_db.py        # DB probe — retries before crashing
+│           └── runserver.py          # Overrides Django runserver to wait for DB first
 │
 ├── apps/
 │   ├── users/         # Auth, Account model, Supabase JWT, soft-delete
@@ -129,6 +130,7 @@ server/
 │   ├── notifications/ # In-app inbox, push, email, WebSocket delivery
 │   ├── chats/         # Candidate ↔ recruiter messaging (WebSocket)
 │   ├── admins/        # Admin panel API, user management, email tools
+│   ├── assistant/     # AI assistant — knowledge base, sessions, escalation
 │   └── home/          # Dashboard summary stats endpoint
 │
 ├── Dockerfile
@@ -217,6 +219,16 @@ Staff-only management API:
 - Notes on users with pin/unpin
 - System configuration key-value store
 - Job moderation and application oversight
+
+### assistant
+Role-aware AI assistant for the SUSTAIN platform. Open to all users (unauthenticated visitors get a restricted context; authenticated users get live role-scoped data injected into the prompt).
+
+Key components:
+- **`KnowledgeDocument`** — admin uploads a Markdown file to Supabase storage; the assistant loads it via LangChain's `UnstructuredMarkdownLoader`. Until an admin uploads a document, a comprehensive embedded fallback (`FALLBACK_KNOWLEDGE`) serves as the context.
+- **`AssistantSession`** — persisted per-session record tracking message count, user type, and whether escalation was triggered.
+- **`EscalationTicket`** — auto-created when the LLM signals it cannot answer (`[ESCALATE]`); triggers a HIGH-priority `admin_message` notification to all admin/super_admin users.
+
+Endpoints: `POST /api/v1/assistant/chat/` (open), plus admin-only `knowledge/`, `escalations/`, `sessions/` viewsets.
 
 ### home
 Single `GET /api/v1/home/stats/` endpoint returning a combined dashboard payload with counts and summaries across jobs, applications, candidates, and recruiters — tailored to the authenticated user's role.
@@ -381,6 +393,7 @@ Per-app markdown documentation lives in each app's `API.md`:
 | Notifications | `apps/notifications/API.md` |
 | Chats | `apps/chats/API.md` |
 | Admins | `apps/admins/API.md` |
+| Assistant | `apps/assistant/urls.py` (inline route docs) |
 | Home | `apps/home/API.md` |
 
 **Health check:** `GET /api/v1/health/` — returns `{"status": "ok"}`, no auth required.
@@ -422,7 +435,11 @@ cp env.example .env
 | `GOOGLE_API_KEY` | Google Generative AI key (optional LLM backend) |
 | `EMBEDDING_MODEL` | Sentence-transformers model name |
 | `RERANKER_MODEL` | Cross-encoder reranker model name |
-| `LLM_MODEL` | LLM model identifier for qualitative review |
+| `LLM_MODEL` | LLM model identifier — format `provider:model`, e.g. `google_genai:gemini-2.5-flash` |
+| `ADMIN_EMAIL` | Superadmin email address (used by `create_superadmin` management command) |
+| `ADMIN_PASSWORD` | Superadmin password for Django `/admin/` login |
+| `ADMIN_FIRSTNAME` | Superadmin first name (defaults to `"Admin"` if unset) |
+| `ADMIN_LASTNAME` | Superadmin last name |
 
 In Docker Compose, `REDIS_URL` is injected as `redis://redis:6379` automatically (overriding whatever is in `.env`).
 
@@ -455,11 +472,17 @@ Services started:
 
 ### First-time setup
 
-After the stack is running, create a Django superuser:
+The `create_superadmin` command runs automatically on every container startup when `SKIP_STARTUP_COMMANDS` is `false` (the default for local Docker Compose). It is idempotent — it skips silently if the account is already correctly configured.
+
+Set `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_FIRSTNAME`, and `ADMIN_LASTNAME` in your `.env` file before starting the stack. The superadmin is then created on first boot and accessible at `/admin/`.
+
+To trigger it manually at any time:
 
 ```bash
-docker compose exec web python manage.py createsuperuser
+docker compose exec web python manage.py create_superadmin
 ```
+
+> **Note — Supabase JWT vs Django admin authentication**: The `ADMIN_EMAIL` account is created with a usable Django password and `is_staff=True`, `is_superuser=True`. It authenticates against Django's own session-based auth backend (`ModelBackend`) — completely separate from the Supabase JWT flow used by application users. Use `/admin/` (not the application login page) to access the Django admin panel.
 
 ### Stopping
 
@@ -524,17 +547,40 @@ docker compose exec web pytest
 
 ## 14. Management Commands
 
-Three custom management commands live in `core/management/commands/`:
+Custom management commands live in `core/management/commands/`:
 
 ### `start` — Docker container entrypoint
 
 ```bash
-python manage.py start web      # wait_for_db → migrate → collectstatic → daphne
-python manage.py start worker   # wait_for_db → celery worker
-python manage.py start beat     # wait_for_db → celery beat
+python manage.py start web      # wait_for_db → migrate → create_superadmin → collectstatic → daphne
+python manage.py start worker   # preload_models → celery worker (+ health server :8000)
+python manage.py start beat     # celery beat (+ health server :8000)
 ```
 
-Used as the Docker `ENTRYPOINT`. Replaces the old `scripts/start.sh` shell script entirely to avoid CRLF line-ending issues on Windows-authored files running in Linux containers.
+Used as the Docker `ENTRYPOINT`. Controlled by the `SKIP_STARTUP_COMMANDS` env var:
+
+| Value | Behaviour |
+|---|---|
+| `false` (default) | Runs migrate → create_superadmin → collectstatic on every startup. Good for local Docker Compose dev. |
+| `true` | Skips all startup commands. Set this in Cloud Run production — the CI pipeline runs dedicated Cloud Run Jobs for migrate and create_superadmin before the service starts, eliminating cold-start latency and rolling-deployment race conditions. |
+
+### `create_superadmin` — Superadmin upsert
+
+```bash
+python manage.py create_superadmin
+```
+
+Creates the Django admin superuser from env vars. Fully idempotent — safe to re-run.
+
+**Behaviour:**
+- If no account with `ADMIN_EMAIL` exists → creates it with `is_staff=True`, `is_superuser=True`, `role=super_admin`, and a usable password.
+- If the account exists but is misconfigured (missing staff/superuser flags, unusable password, wrong role) → **repairs it in-place**. This handles the case where the email was auto-created by `SupabaseJWTAuthentication` (with an unusable password) before `create_superadmin` ran.
+- If the account already exists and is correctly configured → skips with a warning.
+
+Required env vars: `ADMIN_EMAIL`, `ADMIN_PASSWORD`
+Optional env vars: `ADMIN_FIRSTNAME` (default `"Admin"`), `ADMIN_LASTNAME`
+
+> **Authentication note**: The superadmin account uses Django's own session-based `ModelBackend`. Log in at `/admin/`, **not** the application's Supabase login page.
 
 ### `wait_for_db` — Database probe
 
@@ -600,17 +646,22 @@ Configured on both the `web` container (docker-compose) and the Dockerfile `HEAL
 - Full Docker Compose stack starts cleanly: Redis, web (Daphne), Celery worker, Celery Beat
 - Database connectivity with retry logic (`wait_for_db`)
 - Supabase JWT authentication
-- All migrations applied
-- Static file collection on startup
+- All migrations applied (14 apps, including `apps.assistant`)
+- Static file collection on startup (WhiteNoise)
 - Development live-reload via `docker-compose.override.yaml`
-- All 13 apps wired up with URL routing
+- All 14 apps wired up with URL routing
 - Celery task registry fully loaded (33 tasks registered)
 - WebSocket routing configured (chat + notifications)
 - API documentation auto-generated at `/api/v1/docs/`
+- AI assistant (`apps/assistant`) — knowledge service, role-aware prompts, escalation tickets, session tracking
+- `create_superadmin` command — idempotent upsert, repairs misconfigured accounts
+- CI/CD pipeline — dedicated Cloud Run Jobs for migrate and create_superadmin; `SKIP_STARTUP_COMMANDS=true` on the web service eliminates cold-start latency
 
 ### Known issues / things to verify
 
 - **pgvector extension** — must be enabled manually in Supabase before running migrations that create vector columns: `CREATE EXTENSION IF NOT EXISTS vector;`
+- **AI assistant LLM connectivity** — `AssistantService` calls `generativelanguage.googleapis.com`. If the deployment environment cannot reach this host (Docker without outbound internet, firewall rules), all chat requests will fail. Verify outbound connectivity from the environment where Django runs before deploying.
+- **AI assistant knowledge document** — until an admin uploads a `.md` file via Django admin or `POST /api/v1/assistant/knowledge/` and activates it, the assistant uses the embedded `FALLBACK_KNOWLEDGE`. Upload a refined document as soon as the platform is stable.
 - **Celery Beat schedule conflicts** — `analytics.take_platform_stats_snapshot` (00:00) and `generate_daily_snapshot` (01:00) may overlap in purpose. Review and consolidate if they duplicate work.
 - **AI task implementations** — matching/interview AI tasks (`generate_interview_questions`, `grade_written_assessment`, `review_candidate_video`, `run_llm_review_for_top_matches`) are wired up but their LangChain/LangGraph implementations should be reviewed end-to-end against the chosen model provider.
 - **Email backend** — SendGrid integration in `admins.tasks` should be tested against a real SendGrid API key before production use.
@@ -620,12 +671,12 @@ Configured on both the `web` container (docker-compose) and the Dockerfile `HEAL
 
 ### Where development stopped
 
-The Docker stack was brought to a fully operational state. The next engineering tasks are:
+The platform is deployed and operationally running. Remaining engineering tasks:
 
-1. End-to-end testing of the AI matching pipeline (embeddings → vector search → LLM review)
-2. Frontend integration testing against the REST and WebSocket APIs
-3. Supabase Row Level Security (RLS) policy review
-4. Production deployment configuration (ALLOWED_HOSTS, DEBUG=False, SSL termination)
+1. Upload and activate an initial knowledge document for the AI assistant via Django admin
+2. End-to-end testing of the AI matching pipeline (embeddings → vector search → LLM review)
+3. Frontend integration testing against the REST and WebSocket APIs
+4. Supabase Row Level Security (RLS) policy review
 
 
 
