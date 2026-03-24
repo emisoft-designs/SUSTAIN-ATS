@@ -2,7 +2,7 @@
 
 import {
   MapPin, Briefcase, Clock, DollarSign, Users, Calendar,
-  CheckCircle2, Sparkles, Edit, Tag, Loader2,
+  CheckCircle2, Sparkles, Edit, Tag, Loader2, Wifi,
 } from 'lucide-react'
 import { formatDistanceToNow, format } from 'date-fns'
 import {
@@ -153,6 +153,16 @@ export function ViewJobDialog({
                     <Briefcase className="w-3 h-3 flex-shrink-0" />{job.job_type}
                   </span>
                 )}
+                {job.experience_level && (
+                  <span className="flex items-center gap-1">
+                    <Tag className="w-3 h-3 flex-shrink-0" />{job.experience_level}
+                  </span>
+                )}
+                {job.remote && (
+                  <span className="flex items-center gap-1 text-primary font-medium">
+                    <Wifi className="w-3 h-3 flex-shrink-0" />Remote
+                  </span>
+                )}
                 {job.salary && (
                   <span className="flex items-center gap-1">
                     <DollarSign className="w-3 h-3 flex-shrink-0" />{job.salary}
@@ -252,6 +262,21 @@ export function ViewJobDialog({
                 <p className="text-xs sm:text-sm text-muted-foreground leading-7 whitespace-pre-wrap">
                   {job.description}
                 </p>
+              </div>
+            )}
+
+            {/* Responsibilities */}
+            {job.responsibilities && job.responsibilities.length > 0 && (
+              <div>
+                <SectionTitle>Responsibilities</SectionTitle>
+                <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {job.responsibilities.map((item, i) => (
+                    <li key={i} className="flex items-start gap-2 text-xs sm:text-sm text-muted-foreground">
+                      <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-primary mt-0.5 flex-shrink-0" />
+                      {item}
+                    </li>
+                  ))}
+                </ul>
               </div>
             )}
 

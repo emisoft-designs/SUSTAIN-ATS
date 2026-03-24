@@ -55,10 +55,15 @@ export function JobsPageContent() {
     filteredJobs,
     recommendedJobs,
     totalCount,
+    totalPages,
     isLoading,
     isFetching,
     isError,
     recommendedQuery,
+
+    // Pagination
+    page,
+    setPage,
 
     // Mutations
     createApplicationMutation,
@@ -250,6 +255,10 @@ export function JobsPageContent() {
                     userRole={userRole}
                     hasActiveFilters={hasActiveFilters}
                     onClearFilters={clearFilters}
+                    columns={3}
+                    currentPage={page}
+                    totalPages={totalPages}
+                    onPageChange={setPage}
                   />
                 )}
               </TabsContent>
@@ -265,12 +274,14 @@ export function JobsPageContent() {
                     onMatchScoreClick={setMatchScoreJob}
                     userRole={userRole}
                     hasActiveFilters={false}
+                    columns={3}
                     emptyMessage={
                       isAuthenticated
                         ? 'Complete your profile to get personalised job recommendations.'
                         : 'Sign in to see AI-powered recommendations tailored to your profile.'
                     }
                   />
+                  {/* Recommended jobs are returned in full — no server-side pagination */}
                 </TabsContent>
               )}
 
@@ -289,6 +300,10 @@ export function JobsPageContent() {
                     userRole={userRole}
                     hasActiveFilters={hasActiveFilters}
                     onClearFilters={clearFilters}
+                    columns={3}
+                    currentPage={page}
+                    totalPages={totalPages}
+                    onPageChange={setPage}
                     emptyMessage="You haven't posted any jobs yet. Click 'Post a Job' to get started."
                   />
                 </TabsContent>

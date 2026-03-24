@@ -3,10 +3,25 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { SearchX, Loader2 } from 'lucide-react'
 import { Button }  from '@/components/ui/button'
+import {
+  Pagination, PaginationContent, PaginationEllipsis,
+  PaginationItem, PaginationLink, PaginationNext, PaginationPrevious,
+} from '@/components/ui/pagination'
 import { JobCard } from '@/components/jobs/job-card'
 import type { UIJobPost } from '@/types/jobs.types'
 
 type UserRole = 'candidate' | 'recruiter' | 'admin' | 'interviewer' | 'board'
+
+/** Returns page numbers + 'ellipsis' sentinels for the pagination bar. */
+function buildPageItems(current: number, total: number): (number | 'ellipsis')[] {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1)
+  const items: (number | 'ellipsis')[] = [1]
+  if (current > 3) items.push('ellipsis')
+  for (let p = Math.max(2, current - 1); p <= Math.min(total - 1, current + 1); p++) items.push(p)
+  if (current < total - 2) items.push('ellipsis')
+  items.push(total)
+  return items
+}
 
 interface JobsListProps {
   jobs: UIJobPost[]
@@ -32,6 +47,17 @@ interface JobsListProps {
   hasActiveFilters?: boolean
   onClearFilters?: () => void
   emptyMessage?: string
+  /**
+   * Maximum columns in the responsive grid.
+   * 2 — dashboard/authenticated context: 1 col on mobile → 2 cols at sm+
+   * 3 — public/wide context:             1 col on mobile → 2 cols at sm → 3 cols at xl
+   * @default 3
+   */
+  columns?: 2 | 3
+  /** Pagination */
+  currentPage?: number
+  totalPages?: number
+  onPageChange?: (page: number) => void
 }
 
 export function JobsList({
@@ -50,6 +76,10 @@ export function JobsList({
   hasActiveFilters,
   onClearFilters,
   emptyMessage,
+  columns = 3,
+  currentPage,
+  totalPages,
+  onPageChange,
 }: JobsListProps) {
   if (loading) {
     return (
@@ -85,6 +115,8 @@ export function JobsList({
     )
   }
 
+  const showPagination = onPageChange && totalPages && totalPages > 1
+
   return (
     <div className="relative">
       {/* Background refetch progress bar */}
@@ -106,14 +138,16 @@ export function JobsList({
 
       <AnimatePresence mode="popLayout">
         {/*
-         * Responsive grid — mobile-first:
-         *   1 col  on xs (< 640 px)
-         *   2 cols on sm (≥ 640 px)
-         *   2 cols on md/lg when the sidebar is visible (viewport is narrower)
-         *   3 cols on xl (≥ 1280 px) when sidebar is present
+         * Responsive grid — mobile-first.
+         * columns=2 (dashboard): 1 col → 2 cols at sm — stays at 2 for focus/readability
+         * columns=3 (public):    1 col → 2 cols at sm → 3 cols at xl
          */}
         <ul
-          className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4"
+          className={
+            columns === 2
+              ? 'grid grid-cols-1 sm:grid-cols-2 gap-4'
+              : 'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4'
+          }
           role="list"
           aria-label="Job listings"
         >
@@ -136,6 +170,49 @@ export function JobsList({
           ))}
         </ul>
       </AnimatePresence>
+
+      {/* Pagination — only rendered when there is more than one page */}
+      {showPagination && (
+        <div className={isFetching ? 'opacity-60 pointer-events-none transition-opacity' : 'transition-opacity'}>
+          <Pagination className="mt-8">
+            <PaginationContent>
+              <PaginationItem>
+                <PaginationPrevious
+                  onClick={() => onPageChange(Math.max(1, currentPage! - 1))}
+                  aria-disabled={currentPage === 1}
+                  className={currentPage === 1 ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
+                />
+              </PaginationItem>
+
+              {buildPageItems(currentPage!, totalPages!).map((item, i) =>
+                item === 'ellipsis' ? (
+                  <PaginationItem key={`ellipsis-${i}`}>
+                    <PaginationEllipsis />
+                  </PaginationItem>
+                ) : (
+                  <PaginationItem key={item}>
+                    <PaginationLink
+                      isActive={item === currentPage}
+                      onClick={() => onPageChange(item)}
+                      className="cursor-pointer"
+                    >
+                      {item}
+                    </PaginationLink>
+                  </PaginationItem>
+                ),
+              )}
+
+              <PaginationItem>
+                <PaginationNext
+                  onClick={() => onPageChange(Math.min(totalPages!, currentPage! + 1))}
+                  aria-disabled={currentPage === totalPages}
+                  className={currentPage === totalPages ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
+                />
+              </PaginationItem>
+            </PaginationContent>
+          </Pagination>
+        </div>
+      )}
     </div>
   )
 }

@@ -2,7 +2,7 @@
 
 'use client'
 
-import React, { useState, useMemo, useCallback } from 'react'
+import { useState, useMemo, useCallback, useEffect } from 'react'
 import { Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { motion } from 'framer-motion'
@@ -22,6 +22,8 @@ import { toUIJobPost, JOB_TYPE_BY_LABEL } from '@/types'
 import type { UIJobPost, JobFilters, FiltersState } from '@/types'
 import { toast } from 'sonner'
 
+const PAGE_SIZE = 12
+
 function CandidateJobsContent() {
   const searchParams  = useSearchParams()
   const initialSearch = searchParams.get('search') ?? ''
@@ -35,6 +37,10 @@ function CandidateJobsContent() {
   const [typeFilter,       setTypeFilter]        = useState<string[]>([])
   const [departmentFilter, setDepartmentFilter]  = useState<string[]>([])
   const [ordering,         setOrdering]          = useState('-created_at')
+  const [page,             setPage]              = useState(1)
+
+  // Reset to page 1 whenever filters change
+  useEffect(() => { setPage(1) }, [searchTerm, locationFilter, typeFilter, departmentFilter, ordering])
 
   const [viewingJob,    setViewingJob]    = useState<UIJobPost | null>(null)
   const [applyingJob,   setApplyingJob]   = useState<UIJobPost | null>(null)
@@ -53,14 +59,17 @@ function CandidateJobsContent() {
     ...(departmentFilter.length && { department: departmentFilter }),
     is_active:    true,
     is_published: true,
-    ordering: ordering as JobFilters['ordering'],
-  }), [searchTerm, locationFilter, typeFilter, departmentFilter, ordering])
+    ordering:  ordering as JobFilters['ordering'],
+    page,
+    page_size: PAGE_SIZE,
+  }), [searchTerm, locationFilter, typeFilter, departmentFilter, ordering, page])
 
   const { data: jobsData, isLoading, isFetching } = useJobs(queryFilters)
   const jobs = useMemo(
     () => (jobsData?.results ?? []).map(post => toUIJobPost(post)),
     [jobsData],
   )
+  const totalPages = Math.max(1, Math.ceil((jobsData?.count ?? 0) / PAGE_SIZE))
 
   const hasActiveFilters = !!(
     searchTerm || statusFilter.length || locationFilter.length ||
@@ -69,7 +78,7 @@ function CandidateJobsContent() {
 
   const clearFilters = useCallback(() => {
     setSearchTerm(''); setStatusFilter([]); setLocationFilter([])
-    setTypeFilter([]); setDepartmentFilter([])
+    setTypeFilter([]); setDepartmentFilter([]); setPage(1)
   }, [])
 
   const filtersState: FiltersState = {
@@ -189,6 +198,10 @@ function CandidateJobsContent() {
               hasActiveFilters={hasActiveFilters}
               onClearFilters={clearFilters}
               emptyMessage="No active jobs match your search. Try adjusting your filters."
+              columns={2}
+              currentPage={page}
+              totalPages={totalPages}
+              onPageChange={setPage}
             />
           </div>
         </div>

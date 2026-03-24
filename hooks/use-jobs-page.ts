@@ -20,6 +20,12 @@ import type { UIJobPost, JobPost, JobFilters, FiltersState } from '@/types'
 export type JobsUserRole = 'candidate' | 'recruiter' | 'admin' | 'interviewer' | 'board'
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Constants
+// ─────────────────────────────────────────────────────────────────────────────
+
+const PAGE_SIZE = 12
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Internal filter-state hook
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -40,6 +46,10 @@ function useJobFilters(initialSearch = '') {
   const [typeFilter,       setTypeFilter]        = useState<string[]>([])
   const [departmentFilter, setDepartmentFilter]  = useState<string[]>([])
   const [ordering,         setOrdering]          = useState<string>('-created_at')
+  const [page,             setPage]              = useState(1)
+
+  // Auto-reset to page 1 whenever filter terms change
+  useEffect(() => { setPage(1) }, [searchTerm, locationFilter, typeFilter, departmentFilter, ordering])
 
   const clearFilters = useCallback(() => {
     setSearchTerm('')
@@ -48,6 +58,7 @@ function useJobFilters(initialSearch = '') {
     setTypeFilter([])
     setDepartmentFilter([])
     setOrdering('-created_at')
+    setPage(1)
   }, [])
 
   const hasActiveFilters =
@@ -72,8 +83,10 @@ function useJobFilters(initialSearch = '') {
       job_type: typeFilter.map((l) => JOB_TYPE_BY_LABEL[l] ?? l) as JobFilters['job_type'],
     }),
     ...(departmentFilter.length && { department: departmentFilter }),
-    ordering: ordering as JobFilters['ordering'],
-  }), [searchTerm, locationFilter, typeFilter, departmentFilter, ordering])
+    ordering:  ordering as JobFilters['ordering'],
+    page,
+    page_size: PAGE_SIZE,
+  }), [searchTerm, locationFilter, typeFilter, departmentFilter, ordering, page])
 
   return {
     searchTerm,       setSearchTerm,
@@ -82,6 +95,7 @@ function useJobFilters(initialSearch = '') {
     typeFilter,       setTypeFilter,
     departmentFilter, setDepartmentFilter,
     ordering,         setOrdering,
+    page,             setPage,
     clearFilters,
     hasActiveFilters,
     queryFilters,
@@ -168,7 +182,8 @@ export function useJobsPage() {
     setRawJobsById(new Map(jobsResponse.results.map((j) => [j.id, j])))
   }, [jobsResponse])
 
-  const totalCount = jobsResponse?.count ?? 0
+  const totalCount  = jobsResponse?.count ?? 0
+  const totalPages  = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
 
   // Client-side status filter — DerivedJobStatus is computed, not a backend field
   const filteredJobs = useMemo(() => {
@@ -296,10 +311,15 @@ export function useJobsPage() {
     filteredJobs,
     recommendedJobs,
     totalCount,
+    totalPages,
     isLoading,
     isFetching,
     isError,
     recommendedQuery,
+
+    // Pagination
+    page:    filters.page,
+    setPage: filters.setPage,
 
     // Mutations
     createApplicationMutation,

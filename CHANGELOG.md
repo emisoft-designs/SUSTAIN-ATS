@@ -9,6 +9,53 @@ Version numbers are kept in sync with the server releases they are paired with:
 
 ---
 
+## [2.5.0] — 2026-03-24
+
+### Features — Responsive Job Grid, Pagination & View-Job Dialog Improvements
+
+#### `components/jobs/jobs-list.tsx`
+
+##### Added
+- **`columns` prop** (`2 | 3`, default `3`) — controls the responsive grid breakpoints.
+  - `columns=2` (dashboard): `1 col → sm:2 cols` — focused layout for authenticated views.
+  - `columns=3` (public): `1 col → sm:2 cols → xl:3 cols` — wider layout for the public jobs route.
+- **`currentPage`, `totalPages`, `onPageChange` props** — optional pagination controls.
+  Renders a shadcn `<Pagination>` bar below the grid with previous/next buttons, numbered
+  page links, and ellipsis sentinels. During background refetches the bar dims (`opacity-60`)
+  for an optimistic loading feel without blocking interaction.
+
+#### `components/jobs/job-page-content.tsx`
+
+##### Changed
+- All three `<JobsList>` instances (All Jobs, Recommended, My Postings) pass `columns={3}`.
+- All Jobs and My Postings tabs wired to `page`, `totalPages`, and `setPage` from `useJobsPage`.
+- Recommended tab omits pagination — full result set is returned by the matching API.
+
+#### `components/candidate/jobs.tsx`
+
+##### Added
+- `PAGE_SIZE = 12`; `page` state with `useEffect` auto-reset on filter changes.
+- `page` and `page_size` included in `queryFilters` for `useJobs`.
+- `totalPages` derived from `jobsData.count`; pagination props wired to `<JobsList>`.
+- `columns={2}` for the tighter dashboard layout.
+
+#### `hooks/use-jobs-page.ts`
+
+##### Added
+- `PAGE_SIZE = 12` module constant.
+- `page` state in `useJobFilters`; `page` + `page_size` included in `queryFilters`.
+- `useEffect` resets `page` to 1 whenever any filter term changes.
+- `page`, `setPage`, `totalPages` exposed from `useJobsPage`.
+
+#### `components/jobs/view-job-modal.tsx`
+
+##### Changed
+- Header metadata row now shows `experience_level` (Tag icon) and a `Remote` badge
+  (Wifi icon) when `job.remote === true`.
+- Responsibilities section added between "Job Description" and "Requirements".
+
+---
+
 ## [2.4.0] — 2026-03-24
 
 ### Features — Jobs List Grid Overhaul & Auth-Aware Chatbot
