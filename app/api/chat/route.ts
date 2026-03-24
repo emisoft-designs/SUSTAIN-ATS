@@ -3,7 +3,7 @@
 // Django requests. Forwards the request to Django and returns the reply.
 import { NextRequest, NextResponse } from 'next/server'
 
-const DJANGO_ASSISTANT = `${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000/api/v1'}/chat/assistant/`
+const DJANGO_ASSISTANT = `${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000/api/v1'}/assistant/chat/`
 
 export async function POST(req: NextRequest) {
   try {
