@@ -87,6 +87,7 @@ LOCAL_APPS = [
     "apps.admins",
     "apps.notifications",
     "apps.home",
+    "apps.assistant",
 ]
 
 INSTALLED_APPS = ["core"] + DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS

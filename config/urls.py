@@ -61,6 +61,9 @@ urlpatterns = [
 
     # ── Messaging ─────────────────────────────────────────────────────────
     path(f'{API_V1}chat/', include('apps.chats.urls', namespace='chat')),
+
+    # ── AI Assistant ───────────────────────────────────────────
+    path(f'{API_V1}assistant/', include('apps.assistant.urls', namespace='assistant')),
     
     # ── API Docs ─────────────────────────────────────────────────────────────
     path(f'{API_V1}schema/', SpectacularAPIView.as_view(), name='schema'),

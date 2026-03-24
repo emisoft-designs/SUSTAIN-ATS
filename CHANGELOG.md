@@ -6,6 +6,41 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.5.0] — 2026-03-24
+
+### Changed — AI Assistant: Intent Clarification & Auth-Boundary Enforcement
+
+#### `apps/chats/views.py` — `AssistantChatView`
+
+##### Added
+- **`GOOGLE_API_KEY` guard**: if the key is absent from settings the view
+  returns a clean `error_response` immediately, preventing a cryptic LangChain
+  error from reaching the client.
+- **Intent-clarification instruction** in system prompt: if a user's question is
+  ambiguous the assistant now asks one focused clarifying question instead of
+  guessing intent.
+- **Scope instruction**: assistant declines questions unrelated to SUSTAIN,
+  STEM careers, the ATS platform, or general HR guidance.
+- **No-fabrication policy**: explicit instruction not to invent specific data,
+  names, or statistics; if uncertain, say so.
+
+##### Changed
+- `_build_system_prompt` now includes explicit **auth boundary rules** for the
+  visitor context: if an unauthenticated user asks about personal data
+  (application status, profile, match scores, saved jobs) the assistant instructs
+  them to sign in and directs them to the dashboard — it never attempts to answer.
+- Candidate system prompt extended: directs the user to their dashboard for
+  deep account actions (editing profile, uploading documents) rather than
+  attempting those via chat.
+- Recruiter / staff system prompt extended: reinforces that individual candidate
+  personal details outside the provided context must not be revealed.
+- `name` (first name or email) is now injected into authenticated prompts for
+  personalisation.
+- `from django.conf import settings` import moved to method-level inside `post`
+  to avoid circular import risk during test collection.
+
+---
+
 ## [2.4.0] — 2026-03-24
 
 ### Removed — Nginx; Added — WhiteNoise Static File Serving
