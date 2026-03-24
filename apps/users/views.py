@@ -34,6 +34,7 @@ Required settings:
 
 import logging
 import time
+import calendar
 
 import jwt as pyjwt
 from django.conf import settings
@@ -77,20 +78,49 @@ def _cookie_settings(lifetime_seconds: int) -> dict:
 
 ACCESS_COOKIE  = getattr(settings, "ACCESS_TOKEN_COOKIE",  "access_token")
 REFRESH_COOKIE = getattr(settings, "REFRESH_TOKEN_COOKIE", "refresh_token")
+# Non-httpOnly — readable by frontend JS and the Next.js edge proxy.
+# Contains only the expiry UNIX timestamp, never the token itself.
+SESSION_EXP_COOKIE = "session_exp"
 ACCESS_TTL     = getattr(settings, "ACCESS_TOKEN_LIFETIME_SECONDS",  3600)
 REFRESH_TTL    = getattr(settings, "REFRESH_TOKEN_LIFETIME_SECONDS", 60 * 60 * 24 * 7)
 
 
 def _set_auth_cookies(response, access_token: str, refresh_token: str) -> None:
-    """Write both tokens as httpOnly cookies onto a DRF Response."""
+    """
+    Write the httpOnly JWT cookies AND a non-httpOnly session_exp cookie.
+
+    session_exp is a plain Unix timestamp (seconds since epoch) indicating
+    when the access token expires. It is NOT the token itself — it carries
+    no secret material. The frontend reads it to:
+      • Pre-emptively call /auth/refresh/ before the token expires (proactive
+        refresh), avoiding the UX pattern of: API call → 401 → refresh → retry.
+      • Allow the Next.js edge proxy to check approximate session freshness
+        without decoding the httpOnly JWT.
+    """
     response.set_cookie(ACCESS_COOKIE,  access_token,  **_cookie_settings(ACCESS_TTL))
     response.set_cookie(REFRESH_COOKIE, refresh_token, **_cookie_settings(REFRESH_TTL))
 
+    # session_exp: non-httpOnly so JS can read it.  NOT Secure-only on HTTP
+    # dev (matching COOKIE_SECURE), SameSite mirrors the JWT cookie setting.
+    exp_unix = calendar.timegm(time.gmtime()) + ACCESS_TTL
+    response.set_cookie(
+        SESSION_EXP_COOKIE,
+        str(exp_unix),
+        max_age  = ACCESS_TTL,
+        httponly = False,            # intentionally readable by JS
+        secure   = getattr(settings, "COOKIE_SECURE",   not settings.DEBUG),
+        samesite = getattr(settings, "COOKIE_SAMESITE", "Lax"),
+        domain   = getattr(settings, "COOKIE_DOMAIN",   None),
+        path     = "/",
+    )
+
 
 def _clear_auth_cookies(response) -> None:
-    """Expire both cookies immediately (logout / token invalidation)."""
-    response.delete_cookie(ACCESS_COOKIE,  path="/", domain=getattr(settings, "COOKIE_DOMAIN", None))
-    response.delete_cookie(REFRESH_COOKIE, path="/", domain=getattr(settings, "COOKIE_DOMAIN", None))
+    """Expire all three auth cookies immediately (logout / token invalidation)."""
+    domain = getattr(settings, "COOKIE_DOMAIN", None)
+    response.delete_cookie(ACCESS_COOKIE,      path="/", domain=domain)
+    response.delete_cookie(REFRESH_COOKIE,     path="/", domain=domain)
+    response.delete_cookie(SESSION_EXP_COOKIE, path="/", domain=domain)
 
 
 def _get_token_from_request(request) -> str:
