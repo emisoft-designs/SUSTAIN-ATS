@@ -322,7 +322,7 @@ export function JobCard({
                   </Button>
                 )}
 
-                {!isAuthenticated && !isRecruiter && job.status === 'Active' && (
+                {isAuthenticated && (
                   <Button
                     size="sm"
                     className="h-8 text-xs gap-1.5 shadow-sm"

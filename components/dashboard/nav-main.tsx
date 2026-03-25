@@ -50,7 +50,7 @@ export function NavMain({
             const Icon = item.icon
             return (
               <SidebarMenuItem key={item.title}>
-                <SidebarMenuButton asChild tooltip={item.title} className="my-3">
+                <SidebarMenuButton asChild tooltip={item.title} className="my-1">
                   <Link href={item.url.replace("[id]", item.userid)}>
                     {Icon && <Icon />}
                     <span>{item.title}</span>
