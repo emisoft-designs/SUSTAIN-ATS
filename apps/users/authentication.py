@@ -149,10 +149,14 @@ class SupabaseJWTAuthentication(BaseAuthentication):
             return payload
 
         except jwt.ExpiredSignatureError:
+            # Return None (unauthenticated) rather than raising AuthenticationFailed.
+            # Raising here causes DRF to return 401 *before* the view runs,
+            # which breaks public endpoints like /login/ and /refresh/ that have
+            # AllowAny permissions — the user's expired cookie prevents them from
+            # re-authenticating at all.  Returning None lets the request proceed
+            # as anonymous; protected endpoints still get 401 via IsAuthenticated.
             logger.warning("supabase_jwt_expired")
-            raise AuthenticationFailed(
-                "Access token has expired. Please refresh your session."
-            )
+            return None
         except jwt.InvalidAudienceError:
             logger.warning("supabase_jwt_invalid_audience")
             raise AuthenticationFailed("Invalid token audience.")
