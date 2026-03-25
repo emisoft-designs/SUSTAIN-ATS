@@ -9,6 +9,44 @@ Version numbers are kept in sync with the server releases they are paired with:
 
 ---
 
+## [2.6.5] — 2026-03-25
+
+### Fixed — Interview system type alignment & build
+
+#### `types/interview.types.ts`
+- **`InterviewProcess`** — added all enriched fields now returned by the backend serializer: `application_id`, `candidate_name`, `candidate_email`, `candidate_avatar`, `job_title`, `job_id`, `company_name`, `stage`, `ai_score`, `human_score`, `final_score`, `live_interview` (singular), `live_interviews` (plural), `question_bank` (alias).
+- **`InterviewQuestion`** — `text` and `question` both optional to support both AI-assistant shape (`text`) and `QuestionBank` shape (`question`); `category`, `difficulty`, `question_type`, `ai_generated`, `selected` added.
+- **`WrittenAssessment`** — added `process` (UUID), `process_id`, `deadline`, `due_date`, `ai_score`, `score`, `ai_feedback`; aligned with backend serializer field names.
+- **`AssessmentAnswer`** — added `question` / `answer` (backend names) alongside existing `question_id` / `answer_text` aliases; added `ai_comment`.
+- **`LiveInterview`** — added `process`, `process_id`, `location`, `duration_min`, `ai_notes`, `ai_metrics`, `human_notes`; `notes` kept as alias for `human_notes`.
+
+#### `types/auth.types.ts`
+- **`AuthContextValue`** — added `refreshSession: () => Promise<void>` to match the implementation already present in `providers/auth-provider.tsx`.
+
+#### `components/recruiter/interviews.tsx`
+- `StatusBadge` prop widened from `InterviewStatus` to `string` (process status values like `pending`/`active` are not live-interview statuses); uses `as InterviewStatus` cast at the `Record` index site.
+
+#### `components/shared/markdown-renderer.tsx` (new — now tracked)
+- `inline` prop removed (deleted in react-markdown v9); replaced with `match`-based discriminator for block vs inline code.
+- `style` prop cast to `any` to satisfy `@types/react-syntax-highlighter` shape.
+- Spread of unknown `node` prop removed from `SyntaxHighlighter`.
+
+#### `components/shared/floating-chat.tsx`
+- Welcome text rewritten as proper Markdown strings; imports and renders via `MarkdownRenderer` so formatting (bold, lists) is applied correctly.
+
+#### `providers/auth-provider.tsx`
+- **`refreshSession`** — new `useCallback` that invalidates the `/me` query cache, exposed in context (type now declared in `AuthContextValue`).
+- Login `onSuccess` now also calls `queryClient.invalidateQueries` after seeding the cache to ensure staleness is reset.
+- Session query `enabled` guard updated to `typeof window !== "undefined"` to avoid SSR hydration mismatch.
+
+#### `hooks/use-candidates.ts`
+- `useUpdateMyProfile` — invalidates `QUERY_KEYS.me` on success so the auth context user reflects profile changes immediately.
+
+### Added — `package.json` / `pnpm-lock.yaml`
+- `@types/react-syntax-highlighter` added as a dev dependency to resolve implicit `any` type errors on `react-syntax-highlighter` imports.
+
+---
+
 ## [2.6.3] — 2026-03-25
 
 ### Added — Admin Knowledge Base management UI

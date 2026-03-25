@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 import { useSendAssistantMessage } from '@/hooks/use-assistant';
 import { useAuth } from '@/hooks/use-auth';
 import type { AuthUser } from '@/types/auth.types';
+import { MarkdownRenderer } from '@/components/shared/markdown-renderer'
 
 interface Message {
   id: string;
@@ -47,42 +48,52 @@ function getQuickPrompts(user: AuthUser | null): string[] {
 function buildWelcomeText(user: AuthUser | null): string {
   if (user) {
     const name = user.first_name ? `, ${user.first_name}` : '';
+
     if (user.role === 'recruiter' || user.role === 'admin') {
-      return (
-        `Welcome back${name}!\n\n` +
-        `As a recruiter on the SUSTAIN platform, I can help you with:\n` +
-        `• Posting and managing job listings\n` +
-        `• Understanding how candidate matching works\n` +
-        `• The SUSTAIN talent pipeline from Nigeria\n` +
-        `• Programme timelines and partner support\n\n` +
-        `What would you like to know?`
-      );
+      return `**Welcome back${name}!**
+
+As a recruiter on the SUSTAIN platform, I can help you with:
+
+- Posting and managing job listings
+- Understanding how candidate matching works
+- The SUSTAIN talent pipeline from Nigeria
+- Programme timelines and partner support
+
+What would you like to know?`;
     }
-    return (
-      `Welcome back${name}!\n\n` +
-      `I'm your SUSTAIN Assistant. I can help with general programme questions:\n` +
-      `• Eligibility & the application process\n` +
-      `• Understanding your match score\n` +
-      `• The 5-phase candidate journey\n` +
-      `• Pre-Departure Training & visa guidance\n\n` +
-      `For details specific to your profile or application, please use your dashboard.\n\n` +
-      `How can I assist you today?`
-    );
+
+    return `**Welcome back${name}!**
+
+I'm your SUSTAIN Assistant. I can help with general programme questions:
+
+- Eligibility & the application process
+- Understanding your match score
+- The 5-phase candidate journey
+- Pre-Departure Training & visa guidance
+
+For details specific to your profile or application, please use your dashboard.
+
+How can I assist you today?`;
   }
-  return (
-    `Welcome to SUSTAIN Europe!\n\n` +
-    `I'm your AI guide for the Scaling Up STEM Talent from Africa in Europe programme — ` +
-    `a Seefar Foundation initiative funded by the European Union.\n\n` +
-    `I can help you with:\n` +
-    `• Eligibility & Application\n` +
-    `• STEM Opportunities in Germany and Ireland\n` +
-    `• The 5-phase candidate journey\n` +
-    `• Pre-Departure Training\n` +
-    `• Employer Partnerships\n\n` +
-    `Sign in to unlock personalised assistance with your profile and application.\n\n` +
-    `Are you a STEM professional exploring opportunities, or an employer looking to connect with talent?`
-  );
+
+  return `**Welcome to SUSTAIN Europe!**
+
+I'm your AI guide for the *Scaling Up STEM Talent from Africa in Europe* programme —  
+a Seefar Foundation initiative funded by the European Union.
+
+I can help you with:
+
+- Eligibility & Application
+- STEM Opportunities in Germany and Ireland
+- The 5-phase candidate journey
+- Pre-Departure Training
+- Employer Partnerships
+
+Sign in to unlock personalised assistance with your profile and application.
+
+Are you a STEM professional exploring opportunities, or an employer looking to connect with talent?`;
 }
+
 
 export default function FloatingChat({ className }: FloatingChatProps) {
   const { user, isAuthenticated } = useAuth();
@@ -261,7 +272,7 @@ export default function FloatingChat({ className }: FloatingChatProps) {
                     ? 'rounded-tr-sm bg-gradient-to-br from-[#0b3d2e] to-[#1a6644] text-white shadow'
                     : 'rounded-tl-sm border border-border bg-card text-foreground shadow-sm',
                 )}>
-                  <div className="whitespace-pre-wrap text-[13px]">{msg.message}</div>
+                  <div className="text-[13px]"><MarkdownRenderer content={msg.message} /></div>
                 </div>
                 {msg.sender_type === 'user' && (
                   <div className="mt-0.5 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-muted">
@@ -348,7 +359,7 @@ export default function FloatingChat({ className }: FloatingChatProps) {
       {/* ── Floating Button ────────────────────────────────────────────── */}
       <button
         onClick={handleOpen}
-        className="relative flex h-14 w-14 items-center justify-center rounded-2xl text-white shadow-2xl transition-all duration-200 hover:scale-105 active:scale-95"
+        className="relative flex h-14 w-14 items-center justify-center rounded-full text-white shadow-2xl transition-all duration-200 hover:scale-105 active:scale-95"
         style={{
           background:  'linear-gradient(135deg, #0b3d2e 0%, #1a6644 60%, #2a8a5a 100%)',
           boxShadow:   '0 8px 30px rgba(11,61,46,0.4)',
@@ -360,7 +371,7 @@ export default function FloatingChat({ className }: FloatingChatProps) {
           <span className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-[10px] font-bold text-white shadow">!</span>
         )}
         {!isOpen && (
-          <span className="absolute inset-0 animate-ping rounded-2xl ring-2 ring-emerald-400/40" />
+          <span className="absolute inset-0 animate-ping rounded-full ring-2 ring-emerald-400/40" />
         )}
       </button>
     </div>

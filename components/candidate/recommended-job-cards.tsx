@@ -5,11 +5,19 @@
 import React, { useState, useCallback } from 'react'
 import { useParams } from 'next/navigation'
 import { motion } from 'framer-motion'
-import { MapPin, Briefcase, Bookmark, BookmarkCheck, Sparkles, ArrowRight } from 'lucide-react'
+import { MapPin, Briefcase, Bookmark, BookmarkCheck, Sparkles, ArrowRight, Building2, DollarSign, Clock } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Separator } from '@/components/ui/separator'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { MatchReviewModal } from '@/components/shared/match-review-modal'
 import { QuickApplyModal } from '@/components/jobs/quick-apply-modal'
 import { useCreateApplication, useMyProfile } from '@/hooks'
@@ -48,9 +56,10 @@ interface RecommendedJobsCardProps {
 }
 
 export function RecommendedJobsCard({ scores, loading }: RecommendedJobsCardProps) {
-  const [savedIds, setSavedIds] = useState<Set<string>>(new Set())
+  const [savedIds, setSavedIds]       = useState<Set<string>>(new Set())
   const [applyingJob, setApplyingJob] = useState<UIJobPost | null>(null)
   const [isApplied, setIsApplied]     = useState(false)
+  const [detailScore, setDetailScore] = useState<JobMatchScore | null>(null)
   const params = useParams<{ id: string }>()
   const candidateId = params?.id ?? ''
 
@@ -190,8 +199,13 @@ export function RecommendedJobsCard({ scores, loading }: RecommendedJobsCardProp
               </div>
 
               <div className="flex gap-2 pt-2.5 border-t">
-                <Button size="sm" variant="outline" className="flex-1 h-7 text-xs" asChild>
-                  <a href={`/candidate/${candidateId}/jobs?highlight=${jobId}`}>View Details</a>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="flex-1 h-7 text-xs"
+                  onClick={() => setDetailScore(score)}
+                >
+                  View Details
                 </Button>
                 <Button
                   size="sm"
@@ -218,6 +232,117 @@ export function RecommendedJobsCard({ scores, loading }: RecommendedJobsCardProp
       onSendApplication={handleSendApplication}
       isLoading={applyMutation.isPending}
     />
+
+    {/* Job detail modal */}
+    <Dialog open={!!detailScore} onOpenChange={(open) => { if (!open) setDetailScore(null) }}>
+      <DialogContent className="max-w-2xl max-h-[90vh] flex flex-col p-0">
+        {detailScore && (() => {
+          const dj     = detailScore.job_detail
+          const dTitle = dj?.title ?? detailScore.job_title ?? 'Job Details'
+          const dCo    = dj?.company_name ?? ''
+          const dLoc   = dj?.location ?? ''
+          const dType  = dj?.job_type ?? ''
+          const dSal   = formatSalary(dj?.salary_min, dj?.salary_max)
+          const dExp   = (dj as any)?.experience_level ?? (dj as any)?.seniority_level ?? ''
+          const dDesc  = (dj as any)?.description ?? ''
+          const dReqs  = (dj as any)?.requirements as string[] | undefined
+          const dResps = (dj as any)?.responsibilities as string[] | undefined
+          const dMatchPct = detailScore.match_percentage ?? Math.round((detailScore.ranking_score ?? 0) * 100)
+
+          return (
+            <>
+              <DialogHeader className="px-6 pt-6 pb-4 border-b shrink-0">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex-1 min-w-0">
+                    <DialogTitle className="text-xl font-bold leading-tight">{dTitle}</DialogTitle>
+                    {dCo && (
+                      <p className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground">
+                        <Building2 className="w-3.5 h-3.5 shrink-0" />
+                        {dCo}
+                      </p>
+                    )}
+                  </div>
+                  {dMatchPct > 0 && <MatchBadge score={dMatchPct} />}
+                </div>
+
+                <div className="flex flex-wrap gap-x-4 gap-y-1 mt-3 text-xs text-muted-foreground">
+                  {dLoc  && <span className="flex items-center gap-1"><MapPin    className="w-3 h-3" />{dLoc}</span>}
+                  {dType && <span className="flex items-center gap-1"><Briefcase className="w-3 h-3" />{dType}</span>}
+                  {dSal  && <span className="flex items-center gap-1"><DollarSign className="w-3 h-3" />{dSal}</span>}
+                  {dExp  && <span className="flex items-center gap-1"><Clock     className="w-3 h-3" />{dExp}</span>}
+                </div>
+              </DialogHeader>
+
+              <ScrollArea className="flex-1 px-6 py-4">
+                <div className="space-y-5">
+                  {dDesc && (
+                    <div>
+                      <h4 className="text-sm font-semibold mb-2">About the Role</h4>
+                      <p className="text-sm text-muted-foreground leading-relaxed whitespace-pre-line">{dDesc}</p>
+                    </div>
+                  )}
+
+                  {dResps && dResps.length > 0 && (
+                    <>
+                      {dDesc && <Separator />}
+                      <div>
+                        <h4 className="text-sm font-semibold mb-2">Responsibilities</h4>
+                        <ul className="space-y-1.5">
+                          {dResps.map((r, i) => (
+                            <li key={i} className="flex items-start gap-2 text-sm text-muted-foreground">
+                              <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-primary shrink-0" />
+                              {r}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </>
+                  )}
+
+                  {dReqs && dReqs.length > 0 && (
+                    <>
+                      {(dDesc || (dResps && dResps.length > 0)) && <Separator />}
+                      <div>
+                        <h4 className="text-sm font-semibold mb-2">Requirements</h4>
+                        <ul className="space-y-1.5">
+                          {dReqs.map((r, i) => (
+                            <li key={i} className="flex items-start gap-2 text-sm text-muted-foreground">
+                              <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-primary shrink-0" />
+                              {r}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </>
+                  )}
+
+                  {!dDesc && (!dReqs || dReqs.length === 0) && (!dResps || dResps.length === 0) && (
+                    <p className="text-sm text-muted-foreground text-center py-6">
+                      No additional details available for this role.
+                    </p>
+                  )}
+                </div>
+              </ScrollArea>
+
+              <div className="px-6 py-4 border-t shrink-0 flex gap-3">
+                <Button
+                  className="flex-1 gradient-brand text-white"
+                  onClick={() => {
+                    setDetailScore(null)
+                    handleQuickApply(detailScore)
+                  }}
+                >
+                  Quick Apply
+                </Button>
+                <Button variant="outline" onClick={() => setDetailScore(null)}>
+                  Close
+                </Button>
+              </div>
+            </>
+          )
+        })()}
+      </DialogContent>
+    </Dialog>
     </>
   )
 }

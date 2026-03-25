@@ -120,6 +120,8 @@ export interface AuthContextValue {
   logout: () => Promise<void>
   /** `role` is optional; omitting it defaults the backend to 'candidate'. */
   register: (data: RegisterCredentials) => Promise<void>
+  /** Invalidates the /me cache, forcing a re-fetch of the current session. */
+  refreshSession: () => Promise<void>
 }
 
 

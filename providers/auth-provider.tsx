@@ -53,6 +53,7 @@ import { authService } from "@/services/auth.service"
 import apiClient from "@/lib/api-client"
 import { AUTH_CONTEXT as AuthContext, QUERY_KEYS, STALE_TIMES } from "@/constants"
 import type { AuthResponse, AuthUser, RegisterCredentials } from "@/types/auth.types"
+import { useUpdateMyProfile } from "@/hooks"
 
 export function AuthProvider({ children }: { children: ReactNode }) {
     const router      = useRouter()
@@ -70,7 +71,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } = useQuery<AuthUser | null>({
         queryKey:  QUERY_KEYS.me,
         queryFn:   () => authService.getMe(),
-        enabled:   authService.isAuthenticated(),
+        enabled:   typeof window !== "undefined",// authService.isAuthenticated(),
         staleTime: STALE_TIMES.MEDIUM,
         retry:     false,
     })
@@ -93,6 +94,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
             // 2. Seed the React Query cache — avoids a redundant /me request.
             queryClient.setQueryData<AuthUser>(QUERY_KEYS.me, data.user)
+            queryClient.invalidateQueries({ queryKey: QUERY_KEYS.me })
 
             // 3. Notify user.
             toast.success(`Welcome back, ${data.user.first_name}!`)
@@ -113,6 +115,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         onSettled: () => {
             apiClient.clearTokens()
             // Wipe the entire cache to prevent cross-session data leakage.
+            queryClient.invalidateQueries({ queryKey: QUERY_KEYS.me })
             queryClient.clear()
             toast.success("You've been signed out.")
             router.push("/sign-in")
@@ -127,6 +130,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             // Do NOT store tokens — user must verify email then sign in explicitly.
             router.push("/sign-in")
         },
+    })
+
+    const updateProfileMutation = useMutation({
+        mutationFn: authService.updateMe,
+
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: QUERY_KEYS.me })
+        }
     })
 
     // ── Stable callbacks ────────────────────────────────────────────────────
@@ -160,6 +171,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         [registerMutation.mutateAsync]
     )
 
+    
+    const refreshSession = useCallback(async () => {
+        await queryClient.invalidateQueries({ queryKey: QUERY_KEYS.me })
+    }, [queryClient])
+
+
     return (
         <AuthContext.Provider
             value={{
@@ -169,6 +186,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 login,
                 logout,
                 register,
+                refreshSession,
             }}
         >
             {children}

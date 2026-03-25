@@ -38,8 +38,8 @@ const STATUS_CONFIG: Record<InterviewStatus, { label: string; icon: React.Elemen
   rescheduled: { label: 'Rescheduled', icon: AlertCircle,  color: 'text-violet-600', bg: 'bg-violet-50 dark:bg-violet-950 border-violet-200' },
 }
 
-function StatusBadge({ status }: { status: InterviewStatus }) {
-  const cfg = STATUS_CONFIG[status] ?? STATUS_CONFIG.scheduled
+function StatusBadge({ status }: { status: string }) {
+  const cfg = STATUS_CONFIG[status as InterviewStatus] ?? STATUS_CONFIG.scheduled
   const Icon = cfg.icon
   return (
     <Badge variant="outline" className={`text-xs border gap-1 ${cfg.bg} ${cfg.color}`}>

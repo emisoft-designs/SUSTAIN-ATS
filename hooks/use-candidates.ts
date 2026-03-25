@@ -31,6 +31,7 @@ export function useCandidateProfiles(params?: CandidateFilters) {
         queryFn:   () => candidateService.listProfiles(params),
         staleTime: STALE_TIMES.MEDIUM,
     })
+    
 }
 
 export function useCandidateProfile(id: string) {
@@ -81,6 +82,7 @@ export function useUpdateMyProfile() {
             candidateService.updateMyProfile(data),
         onSuccess: (updated) => {
             queryClient.setQueryData(QUERY_KEYS.candidates.myProfile(), updated)
+            queryClient.invalidateQueries({ queryKey: QUERY_KEYS.me })
         },
     })
 }

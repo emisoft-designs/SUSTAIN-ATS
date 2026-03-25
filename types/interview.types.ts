@@ -24,44 +24,62 @@ export interface InterviewProcess {
   id: string;
   application: string;
   application_id: string;
+  // Enriched candidate / job context (populated by backend serializer)
   candidate_name: string;
   candidate_email: string;
   candidate_avatar?: string;
   job_title: string;
   job_id: string;
   company_name: string;
-  questions: InterviewQuestion[];
-  written_assessment?: WrittenAssessment;
-  live_interview?: LiveInterview;
   stage: InterviewStage;
-  status: InterviewStatus;
+  status: string;              // process status: pending|active|completed|cancelled
+  ai_score: number;
+  human_score: number;
+  final_score: number;
+  // Questions — backend exposes as `questions` (alias for question_bank)
+  questions: InterviewQuestion[];
+  question_bank?: InterviewQuestion[];
+  written_assessment?: WrittenAssessment;
+  // Singular convenience field (latest live interview) + full list
+  live_interview?: LiveInterview;
+  live_interviews?: LiveInterview[];
   created_at: string;
   updated_at: string;
 }
 
 export interface InterviewQuestion {
   id: string;
-  text: string;
-  category: string;
-  difficulty: "easy" | "medium" | "hard";
+  text?: string;               // used by AI-assistant generated questions
+  question?: string;           // backend QuestionBank field name
+  category?: string;
+  difficulty?: "easy" | "medium" | "hard";
+  question_type?: "written" | "verbal" | "both";
+  ai_generated?: boolean;
+  selected?: boolean;
   expected_answer?: string;
   order: number;
 }
 
 export interface LiveInterview {
   id: string;
-  process_id: string;
+  process: string;             // UUID of the InterviewProcess
+  process_id: string;          // alias
   panelists: InterviewPanelist[];
   availability_slots: AvailabilitySlot[];
   selected_slot?: AvailabilitySlot;
   meeting_link?: string;
   meeting_id?: string;
   calendar_event_id?: string;
+  location?: string;
+  duration_min?: number;
   ai_score?: number;
+  ai_notes?: string;
+  ai_metrics?: Record<string, unknown>;
   human_score?: number;
+  human_notes?: string;
+  notes?: string;              // alias for human_notes
   final_score?: number;
   status: InterviewStatus;
-  notes?: string;
   reschedule_requests: RescheduleRequest[];
   scheduled_at?: string;
   started_at?: string;
@@ -101,22 +119,29 @@ export interface RescheduleRequest {
 
 export interface WrittenAssessment {
   id: string;
-  process_id: string;
+  process: string;             // UUID of the InterviewProcess
+  process_id: string;          // alias
   questions: InterviewQuestion[];
   answers: AssessmentAnswer[];
   status: "pending" | "in_progress" | "submitted" | "graded";
-  due_date?: string;
+  deadline?: string;           // backend field name
+  due_date?: string;           // alias for deadline
   submitted_at?: string;
-  score?: number;
+  ai_score?: number;           // backend field name
+  score?: number;              // alias for ai_score
+  ai_feedback?: Record<string, unknown>;
   created_at: string;
 }
 
 export interface AssessmentAnswer {
   id: string;
-  assessment_id: string;
-  question_id: string;
-  answer_text: string;
+  assessment_id?: string;
+  question: string;            // QuestionBank UUID (backend field name)
+  question_id?: string;        // alias
+  answer: string;              // backend field name
+  answer_text?: string;        // alias
   ai_score?: number;
+  ai_comment?: string;
   submitted_at?: string;
 }
 
