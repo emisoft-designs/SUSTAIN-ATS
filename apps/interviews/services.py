@@ -22,6 +22,17 @@ class InterviewService:
         if created:
             generate_interview_questions.delay(str(process.id))
             logger.info(f"InterviewProcess {process.id} created for application {application.id}")
+
+            # Auto-create the written assessment with a 7-day deadline so the
+            # candidate sees it as soon as their application reaches ASSESSMENT.
+            from .models import WrittenAssessment
+            from django.utils import timezone
+            import datetime
+            WrittenAssessment.objects.get_or_create(
+                process=process,
+                defaults={'deadline': timezone.now() + datetime.timedelta(days=7)},
+            )
+
         return process
 
     @staticmethod

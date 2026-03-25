@@ -98,12 +98,18 @@ class WrittenAssessmentAnswerSerializer(serializers.ModelSerializer):
 
 class WrittenAssessmentSerializer(serializers.ModelSerializer):
     answers = WrittenAssessmentAnswerSerializer(many=True, read_only=True)
+    # Frontend-expected aliases
+    process_id = serializers.UUIDField(source='process.id', read_only=True)
+    due_date   = serializers.DateTimeField(source='deadline', read_only=True)
+    score      = serializers.FloatField(source='ai_score', read_only=True, allow_null=True)
 
     class Meta:
         model  = WrittenAssessment
-        fields = ['id', 'process', 'status', 'deadline', 'submitted_at',
-                  'ai_score', 'ai_feedback', 'answers', 'created_at']
-        read_only_fields = ['id', 'submitted_at', 'ai_score', 'ai_feedback', 'created_at']
+        fields = ['id', 'process', 'process_id', 'status',
+                  'deadline', 'due_date', 'submitted_at',
+                  'ai_score', 'score', 'ai_feedback', 'answers', 'created_at']
+        read_only_fields = ['id', 'process_id', 'submitted_at',
+                            'ai_score', 'score', 'ai_feedback', 'created_at']
 
 
 class InterviewAvailabilitySlotSerializer(serializers.ModelSerializer):
@@ -125,31 +131,74 @@ class InterviewPanelistSerializer(serializers.ModelSerializer):
 class LiveInterviewSerializer(serializers.ModelSerializer):
     availability_slots = InterviewAvailabilitySlotSerializer(many=True, read_only=True)
     panelists          = InterviewPanelistSerializer(many=True, read_only=True)
+    # Frontend-expected aliases
+    process_id = serializers.UUIDField(source='process.id', read_only=True)
+    notes      = serializers.CharField(source='human_notes', read_only=True, default='')
 
     class Meta:
         model  = LiveInterview
         fields = [
-            'id', 'process', 'status', 'scheduled_at', 'duration_min',
+            'id', 'process', 'process_id', 'status',
+            'scheduled_at', 'duration_min',
             'meeting_link', 'location',
             'ai_score', 'ai_notes', 'ai_metrics',
-            'human_score', 'human_notes', 'final_score',
+            'human_score', 'human_notes', 'notes', 'final_score',
             'availability_slots', 'panelists',
             'created_at', 'updated_at',
         ]
-        read_only_fields = ['id', 'ai_score', 'ai_notes', 'ai_metrics',
-                            'final_score', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'process_id', 'ai_score', 'ai_notes', 'ai_metrics',
+                            'notes', 'final_score', 'created_at', 'updated_at']
 
 
 class InterviewProcessSerializer(serializers.ModelSerializer):
     written_assessment = WrittenAssessmentSerializer(read_only=True)
     live_interviews    = LiveInterviewSerializer(many=True, read_only=True)
+    # 'questions' is the frontend-expected name; 'question_bank' kept for BC
+    questions          = QuestionBankSerializer(source='question_bank', many=True, read_only=True)
     question_bank      = QuestionBankSerializer(many=True, read_only=True)
+
+    # Enriched fields derived from the nested application
+    application_id   = serializers.UUIDField(source='application.id', read_only=True)
+    candidate_name   = serializers.SerializerMethodField()
+    candidate_email  = serializers.EmailField(source='application.candidate.email', read_only=True)
+    candidate_avatar = serializers.SerializerMethodField()
+    job_title        = serializers.CharField(source='application.job.title', read_only=True)
+    job_id           = serializers.UUIDField(source='application.job.id', read_only=True)
+    company_name     = serializers.CharField(source='application.job.company_name', read_only=True, default='')
+    stage            = serializers.CharField(source='application.stage', read_only=True)
+    # Convenience singular: the most-recently-created live interview
+    live_interview   = serializers.SerializerMethodField()
+
+    def get_candidate_name(self, obj) -> str:
+        user = obj.application.candidate
+        return user.get_full_name() or user.email
+
+    def get_candidate_avatar(self, obj) -> str:
+        user = obj.application.candidate
+        for attr in ('avatar_url', 'photo_url', 'profile_picture'):
+            val = getattr(user, attr, None)
+            if val:
+                return val
+        return ''
+
+    def get_live_interview(self, obj):
+        li = obj.live_interviews.order_by('-created_at').first()
+        if li:
+            return LiveInterviewSerializer(li).data
+        return None
 
     class Meta:
         model  = InterviewProcess
         fields = [
-            'id', 'application', 'status', 'ai_score', 'human_score', 'final_score',
-            'written_assessment', 'live_interviews', 'question_bank',
+            'id', 'application', 'application_id', 'status',
+            'ai_score', 'human_score', 'final_score',
+            # Enriched candidate / job context
+            'candidate_name', 'candidate_email', 'candidate_avatar',
+            'job_title', 'job_id', 'company_name', 'stage',
+            # Relations
+            'written_assessment',
+            'live_interviews', 'live_interview',
+            'questions', 'question_bank',
             'created_at', 'updated_at',
         ]
         read_only_fields = ['id', 'ai_score', 'human_score', 'final_score',

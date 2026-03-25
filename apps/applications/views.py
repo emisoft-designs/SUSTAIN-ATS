@@ -392,6 +392,14 @@ class ApplicationVideoViewSet(ActionResponseMixin, viewsets.ModelViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save(application=application)
+
+        # Trigger async AI review once the video is saved
+        try:
+            from apps.interviews.tasks import review_candidate_video
+            review_candidate_video.delay(str(serializer.instance.id))
+        except Exception as exc:
+            logger.warning(f"Could not queue video review for {serializer.instance.id}: {exc}")
+
         return self.success_response(
             data=serializer.data,
             message='Video submitted successfully.',

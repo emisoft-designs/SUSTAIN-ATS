@@ -334,6 +334,18 @@ class ApplicationService:
         )
 
         cls._notify_stage_change(application, previous, next_stage)
+
+        # Auto-initiate interview process when reaching the assessment stage
+        if next_stage == Application.Stage.ASSESSMENT:
+            try:
+                from apps.interviews.services import InterviewService
+                InterviewService.initiate_process(application)
+            except Exception as exc:
+                logger.warning(
+                    f"Auto-initiate interview process failed for application "
+                    f"{application.id}: {exc}"
+                )
+
         return application
 
     # ── Notification helpers ──────────────────────────────────────────────────

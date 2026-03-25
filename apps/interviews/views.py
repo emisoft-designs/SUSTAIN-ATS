@@ -79,8 +79,16 @@ class InterviewerCompanyViewSet(LoggingMixin, ActionResponseMixin, viewsets.Mode
 
 class InterviewProcessViewSet(LoggingMixin, ActionResponseMixin, viewsets.ReadOnlyModelViewSet):
     """Read-only overview of interview processes."""
-    queryset = InterviewProcess.objects.select_related('application').prefetch_related(
-        'question_bank', 'written_assessment', 'live_interviews',
+    queryset = InterviewProcess.objects.select_related(
+        'application__candidate',
+        'application__job',
+    ).prefetch_related(
+        'question_bank',
+        'written_assessment',
+        'written_assessment__answers',
+        'live_interviews',
+        'live_interviews__panelists',
+        'live_interviews__availability_slots',
     )
     serializer_class   = InterviewProcessSerializer
     permission_classes = [IsAuthenticated]
@@ -328,7 +336,8 @@ class AIChatView(APIView):
             from django.conf import settings
 
             model_id = getattr(settings, 'LLM_MODEL', 'google_genai:gemini-2.5-flash')
-            llm = init_chat_model(model_id, temperature=0.4)
+            api_key  = getattr(settings, 'GOOGLE_API_KEY', None)
+            llm = init_chat_model(model_id, temperature=0.4, api_key=api_key)
 
             system_prompt = """You are an expert AI Interview Assistant for SUSTAIN, an EU-funded STEM talent placement programme.
 You help interviewers generate tailored interview questions, assess candidate suitability, and provide interview guidance.

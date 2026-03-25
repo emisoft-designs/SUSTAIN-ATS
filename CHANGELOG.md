@@ -6,6 +6,39 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.6.5] — 2026-03-25
+
+### Fixed — Interview pipeline alignment & automation
+
+#### `apps/interviews/serializers.py`
+- **`InterviewProcessSerializer`** — enriched with candidate/job context fields that the frontend expects but were missing from the raw serializer output:
+  - `candidate_name`, `candidate_email`, `candidate_avatar` (from `application.candidate`)
+  - `job_title`, `job_id`, `company_name` (from `application.job`)
+  - `stage` (proxied from `application.stage`)
+  - `application_id` (UUID alias for `application`)
+  - `live_interview` — singular convenience field (most-recently-created `LiveInterview`); `live_interviews` (plural) kept for backward compat
+  - `questions` — alias for `question_bank` (frontend-expected name); `question_bank` kept for backward compat
+- **`WrittenAssessmentSerializer`** — added frontend-expected aliases: `process_id` (for `process`), `due_date` (for `deadline`), `score` (for `ai_score`).
+- **`LiveInterviewSerializer`** — added `process_id` (for `process`) and `notes` (for `human_notes`).
+
+#### `apps/interviews/views.py`
+- **`InterviewProcessViewSet.queryset`** — added `select_related('application__candidate', 'application__job')` and deep prefetches for `written_assessment__answers`, `live_interviews__panelists`, `live_interviews__availability_slots` to prevent N+1 queries introduced by the serializer enrichment.
+- **`AIChatView`** — passes `api_key` to `init_chat_model` consistently with the pattern established in `apps/assistant/services.py`.
+
+#### `apps/interviews/services.py`
+- **`InterviewService.initiate_process`** — auto-creates a `WrittenAssessment` (7-day deadline) alongside the `InterviewProcess` so candidates can start the assessment immediately when they reach the ASSESSMENT stage.
+
+#### `apps/applications/services.py`
+- **`ApplicationService._do_advance`** — automatically calls `InterviewService.initiate_process` when an application advances to the `ASSESSMENT` stage, wiring the pipeline together end-to-end.
+
+#### `apps/applications/views.py`
+- **`ApplicationVideoViewSet.create`** — queues the `review_candidate_video` Celery task after saving a video submission; previously the AI review task was defined but never triggered.
+
+### Changed — `apps/assistant/prompts.py`
+- System prompt refined for novice users: clarified that the assistant is not a technical/expert system, avoids technical terms and route paths, and guides users in plain language.
+
+---
+
 ## [2.6.3] — 2026-03-25
 
 ### Added — `apps/assistant`: multi-source knowledge ingestion (PDF, DOCX, Google Drive)
