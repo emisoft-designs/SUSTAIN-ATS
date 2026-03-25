@@ -6,6 +6,17 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.6.7] — 2026-03-25
+
+### Fixed — `create_superadmin` sets wrong Supabase password
+
+#### `core/management/commands/create_superadmin.py`
+- **Creation path**: replaced `Account.objects.create_superuser()` with a direct `Account(...)` construction that sets `is_verified=True` and `_pending_plain_password` before `save()`. Without this, the post_save signal had no plaintext password to forward and generated a random one in Supabase — making it impossible to sign in with the `.env` credentials.
+- **All paths**: added `_sync_supabase_password()` which calls `admin.update_user_by_id` to explicitly set the correct password in Supabase after every run (create, repair, or "already configured"). This is idempotent and fixes accounts that were previously created with the wrong Supabase password.
+- **Repair path**: also sets `is_verified=True` so the account uses the confirmed admin auth path in Supabase.
+
+---
+
 ## [2.6.6] — 2026-03-25
 
 ### Fixed — Django admin CSRF 403 on Cloud Run
