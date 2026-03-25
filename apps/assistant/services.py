@@ -65,7 +65,8 @@ class AssistantService:
         from langchain.chat_models import init_chat_model
 
         model_id = getattr(settings, "LLM_MODEL", "google_genai:gemini-2.5-flash")
-        llm      = init_chat_model(model_id)
+        api_key  = getattr(settings, "GOOGLE_API_KEY", None)
+        llm      = init_chat_model(model_id, api_key=api_key)
 
         response = llm.invoke([
             SystemMessage(content=system_prompt),

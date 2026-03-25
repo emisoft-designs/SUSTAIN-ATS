@@ -6,6 +6,27 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.6.2] — 2026-03-25
+
+### Fixed
+
+#### `apps/users/authentication.py`
+- **Expired token no longer blocks AllowAny endpoints** — `_decode_token()` now returns `None` on `jwt.ExpiredSignatureError` instead of raising `AuthenticationFailed`. Raising caused DRF to return 401 *before* the view ran, preventing users with a stale cookie from reaching `/login/` or `/refresh/` at all.
+- **`authenticate()` None guard** — added `if payload is None: return None` check so an expired token returns unauthenticated rather than crashing with `_get_or_create_user(None)`.
+
+#### `core/management/commands/wait_for_db.py`
+- **os.environ patch on fallback** — when `wait_for_db` falls back to the pooler it now also updates `os.environ["DB_HOST/PORT/USER"]`. Previously only `settings.DATABASES` was patched in-process; since `start.py` hands off to Daphne/Celery via `os.execvp()` (a full process replacement), the patched settings were discarded and the new process still connected to the unreachable IPv6 direct host.
+- Writes `/tmp/db_override.env` as a secondary mechanism for shell-script entrypoints.
+
+#### `scripts/start.sh`
+- Sources `/tmp/db_override.env` (if present) after `wait_for_db` completes, ensuring the pooler coordinates are inherited before Daphne/Celery start — covers shell-based entrypoints in addition to the Django `start` management command.
+
+#### `apps/assistant/services.py`
+- Removed accidental debug `print(f"API_KEY: {api_key}")` statement that would have logged the Google API key to stdout.
+- Changed `getattr(settings, "GOOGLE_API_KEY")` to `getattr(settings, "GOOGLE_API_KEY", None)` to avoid `AttributeError` when the key is absent.
+
+---
+
 ## [2.6.1] — 2026-03-24
 
 ### Fixed — `create_superadmin`: upsert instead of silent skip

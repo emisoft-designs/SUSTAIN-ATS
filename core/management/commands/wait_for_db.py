@@ -30,6 +30,9 @@ from django.core.management.base import BaseCommand
 from django.db import connections
 from django.db.utils import OperationalError
 
+# Written by _apply_fallback() so that start.sh can source it as a backup.
+_OVERRIDE_FILE = "/tmp/db_override.env"
+
 DEFAULT_RETRIES         = 15
 DEFAULT_RETRIES_PRIMARY =  5
 DEFAULT_INTERVAL        =  3
@@ -109,6 +112,7 @@ class Command(BaseCommand):
         connections['default'].close()
 
         if self._try_connect(retries, interval, label="fallback"):
+            self._apply_fallback(fallback_host, fallback_port, fallback_user)
             return
 
         self.stderr.write(self.style.ERROR(
@@ -117,6 +121,37 @@ class Command(BaseCommand):
         raise SystemExit(1)
 
     # ── helpers ──────────────────────────────────────────────────────────────
+
+    def _apply_fallback(self, host: str, port: str, user: str) -> None:
+        """
+        Persist the fallback DB coordinates so that every subsequent process
+        in this container uses the pooler instead of the unreachable direct host.
+
+        Two complementary mechanisms:
+          1. os.environ — picked up by os.execvp() when start.py hands off to
+             daphne/celery (execvp replaces the process but inherits the env).
+          2. /tmp/db_override.env — sourced by start.sh before exec in case the
+             entrypoint is the shell script rather than the Django management command.
+        """
+        os.environ["DB_HOST"] = host
+        os.environ["DB_PORT"] = port
+        if user:
+            os.environ["DB_USER"] = user
+
+        try:
+            with open(_OVERRIDE_FILE, "w") as f:
+                f.write(f"export DB_HOST={host}\n")
+                f.write(f"export DB_PORT={port}\n")
+                if user:
+                    f.write(f"export DB_USER={user}\n")
+        except OSError as exc:
+            self.stdout.write(
+                self.style.WARNING(f"[DB] Could not write {_OVERRIDE_FILE}: {exc}")
+            )
+
+        self.stdout.write(
+            f"[DB] Fallback env set: DB_HOST={host} DB_PORT={port}"
+        )
 
     def _try_connect(self, retries: int, interval: int, label: str = "") -> bool:
         """

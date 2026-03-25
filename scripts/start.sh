@@ -20,6 +20,16 @@ echo "[start] mode=$MODE"
 # ── 1. Wait for Postgres ───────────────────────────────────────────────────
 python manage.py wait_for_db
 
+# If wait_for_db fell back to the pooler it writes /tmp/db_override.env so
+# the server process (daphne/celery) picks up the correct DB_HOST/PORT/USER.
+# Without this, daphne starts a new process that reads DB_HOST from env
+# (still the IPv6 direct host) and ignores the in-process patch.
+if [ -f /tmp/db_override.env ]; then
+    echo "[start] Applying DB fallback overrides..."
+    # shellcheck source=/dev/null
+    . /tmp/db_override.env
+fi
+
 case "$MODE" in
 
   web)
