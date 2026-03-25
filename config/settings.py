@@ -115,7 +115,13 @@ ASGI_APPLICATION = "config.asgi.application"
 TEMPLATES = [
     {
         "BACKEND": "django.template.backends.django.DjangoTemplates",
-        "DIRS": [BASE_DIR / "templates"],
+        # Only add the project-level templates dir when it actually exists on
+        # the filesystem.  If it is absent (e.g. in a Docker image built from
+        # an empty directory) the overlayfs returns ENODEV instead of ENOENT,
+        # which Django's filesystem loader does not catch, causing an OSError
+        # for every admin page.  APP_DIRS=True handles all built-in admin
+        # templates via the app-directories loader when DIRS is empty.
+        "DIRS": [d for d in [BASE_DIR / "templates"] if d.is_dir()],
         "APP_DIRS": True,
         "OPTIONS": {
             "context_processors": [
