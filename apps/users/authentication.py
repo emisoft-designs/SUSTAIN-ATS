@@ -81,7 +81,10 @@ class SupabaseJWTAuthentication(BaseAuthentication):
             return None  # No credentials -- let DRF try the next authenticator
 
         payload = self._decode_token(token)
-        user    = self._get_or_create_user(payload)
+        if payload is None:
+            return None  # Expired token -- treat as unauthenticated (not unauthorized)
+
+        user = self._get_or_create_user(payload)
         return (user, token)
 
     # -- Token extraction ------------------------------------------------------
