@@ -4,6 +4,8 @@ apps/assistant/urls.py
 Routes
 ------
 POST   /api/v1/assistant/chat/                       AssistantChatView
+GET    /api/v1/assistant/history/                    AssistantHistoryView         (NEW)
+POST   /api/v1/assistant/end-session/                AssistantEndSessionView      (NEW)
 GET    /api/v1/assistant/knowledge/                  KnowledgeDocumentViewSet.list
 POST   /api/v1/assistant/knowledge/                  KnowledgeDocumentViewSet.create
 GET    /api/v1/assistant/knowledge/active/           KnowledgeDocumentViewSet.get_active
@@ -23,6 +25,8 @@ from rest_framework.routers import DefaultRouter
 
 from .views import (
     AssistantChatView,
+    AssistantHistoryView,
+    AssistantEndSessionView,
     KnowledgeDocumentViewSet,
     EscalationTicketViewSet,
     AssistantSessionViewSet,
@@ -36,6 +40,8 @@ router.register(r"escalations",  EscalationTicketViewSet,   basename="escalation
 router.register(r"sessions",     AssistantSessionViewSet,   basename="sessions")
 
 urlpatterns = [
-    path("chat/",  AssistantChatView.as_view(), name="assistant-chat"),
-    path("",       include(router.urls)),
+    path("chat/",          AssistantChatView.as_view(),       name="assistant-chat"),
+    path("history/",       AssistantHistoryView.as_view(),    name="assistant-history"),
+    path("end-session/",   AssistantEndSessionView.as_view(), name="assistant-end-session"),
+    path("",               include(router.urls)),
 ]

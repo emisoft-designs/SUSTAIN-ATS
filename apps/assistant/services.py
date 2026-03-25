@@ -1,26 +1,23 @@
 """
 apps/assistant/services.py
 
-AssistantService — the central orchestrator for the AI assistant.
+AssistantService — orchestrator for the AI assistant (RAG edition).
 
-Responsibilities
-----------------
-1. Build the user-specific live context (read-only DB queries).
-2. Load the knowledge document via KnowledgeService.
-3. Assemble the full system prompt via prompts.build_system_prompt().
-4. Invoke the LLM via LangChain.
-5. Detect escalation signals in the response and create EscalationTicket.
-6. Persist the session and increment message count.
-7. Return the assistant's reply.
-
-This service intentionally does NOT handle HTTP — that belongs in the view.
+Key changes from the flat-context version:
+  - retrieve_context() replaces load_context(): only the top-K relevant
+    chunks are injected (not the whole document).
+  - Full conversation history is loaded from AssistantMessage and sent to
+    the LLM so the conversation is coherent across turns.
+  - Session end is handled via a dedicated Celery task (end_auth_session)
+    triggered from the sign-out view — not here.
 """
 import logging
 from typing import Optional
 
 logger = logging.getLogger("apps.assistant")
 
-ESCALATION_SIGNAL = "[ESCALATE]"
+ESCALATION_SIGNAL  = "[ESCALATE]"
+HISTORY_WINDOW     = 20       # max messages to include from prior conversation
 
 
 class AssistantService:
@@ -38,63 +35,68 @@ class AssistantService:
 
         Returns
         -------
-        dict with keys:
-          reply       : str   — the assistant's response text
-          escalated   : bool  — True if an escalation was triggered
+        dict:
+          reply       : str
+          escalated   : bool
           session_id  : str
         """
         from django.conf import settings
 
-        # ── Load knowledge context ─────────────────────────────────────────────
+        # ── 1. Retrieve relevant knowledge chunks (RAG) ────────────────────
         from .knowledge import KnowledgeService
-        knowledge_text = KnowledgeService.load_context()
+        knowledge_context = KnowledgeService.retrieve_context(message, user=user)
 
-        # ── Fetch live user context ────────────────────────────────────────────
+        # ── 2. Fetch live user context ─────────────────────────────────────
         live_context = cls._fetch_live_context(user)
 
-        # ── Build system prompt ────────────────────────────────────────────────
+        # ── 3. Build system prompt ─────────────────────────────────────────
         from .prompts import build_system_prompt
         system_prompt = build_system_prompt(
             user=user,
-            knowledge_context=knowledge_text,
+            knowledge_context=knowledge_context,
             live_context=live_context,
         )
 
-        # ── Invoke LLM ────────────────────────────────────────────────────────
-        from langchain_core.messages import HumanMessage, SystemMessage
+        # ── 4. Load conversation history ───────────────────────────────────
+        history_messages = cls._load_history(session_id)
+
+        # ── 5. Invoke LLM ─────────────────────────────────────────────────
+        from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
         from langchain.chat_models import init_chat_model
 
         model_id = getattr(settings, "LLM_MODEL", "google_genai:gemini-2.5-flash")
         api_key  = getattr(settings, "GOOGLE_API_KEY", None)
         llm      = init_chat_model(model_id, api_key=api_key)
 
-        response = llm.invoke([
-            SystemMessage(content=system_prompt),
-            HumanMessage(content=message),
-        ])
+        lc_messages = [SystemMessage(content=system_prompt)]
+        lc_messages.extend(history_messages)
+        lc_messages.append(HumanMessage(content=message))
+
+        response  = llm.invoke(lc_messages)
         raw_reply: str = response.content
 
-        # ── Detect escalation ─────────────────────────────────────────────────
+        # ── 6. Detect escalation ───────────────────────────────────────────
         escalated = ESCALATION_SIGNAL in raw_reply
         if escalated:
-            # Strip the signal token from the user-visible reply
             clean_reply = raw_reply.replace(ESCALATION_SIGNAL, "").strip()
             cls._create_escalation(
                 session_id=session_id,
                 user=user,
                 question=message,
                 context_snapshot={
-                    "live_context": live_context,
-                    "knowledge_version": KnowledgeService.get_version(),
+                    "live_context":       live_context,
+                    "knowledge_version":  KnowledgeService.get_version(),
                 },
             )
         else:
             clean_reply = raw_reply
 
-        # ── Persist / update session ───────────────────────────────────────────
-        cls._update_session(
+        # ── 7. Persist messages + update session ───────────────────────────
+        cls._persist_exchange(
             session_id=session_id,
             user=user,
+            user_message=message,
+            assistant_reply=clean_reply,
             escalated=escalated,
             knowledge_version=KnowledgeService.get_version(),
         )
@@ -105,29 +107,141 @@ class AssistantService:
             "session_id": session_id,
         }
 
+    @classmethod
+    def get_history(cls, session_id: str, user=None) -> list[dict]:
+        """
+        Return the message history for a session as a list of
+        {role, content, created_at} dicts.
+
+        Access control:
+          - Visitors may only retrieve their own active session.
+          - Auth users may retrieve any of their own sessions.
+        """
+        from .models import AssistantSession, AssistantMessage
+
+        qs = AssistantSession.objects.filter(session_id=session_id)
+        if user is not None:
+            qs = qs.filter(user=user)
+        else:
+            qs = qs.filter(user__isnull=True, is_active=True)
+
+        session = qs.first()
+        if not session:
+            return []
+
+        messages = (
+            AssistantMessage.objects
+            .filter(session=session)
+            .order_by("created_at")
+            .values("role", "content", "created_at")
+        )
+        return list(messages)
+
+    # ── History ───────────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _load_history(session_id: str):
+        """
+        Load recent conversation history from the DB and return as LangChain
+        message objects (HumanMessage / AIMessage).
+        """
+        from .models import AssistantSession, AssistantMessage
+        from langchain_core.messages import HumanMessage, AIMessage
+
+        session = AssistantSession.objects.filter(session_id=session_id).first()
+        if not session:
+            return []
+
+        rows = (
+            AssistantMessage.objects
+            .filter(session=session)
+            .order_by("-created_at")[:HISTORY_WINDOW]
+        )
+        # Reverse to chronological order
+        rows = list(reversed(rows))
+
+        lc_msgs = []
+        for row in rows:
+            if row.role == "user":
+                lc_msgs.append(HumanMessage(content=row.content))
+            else:
+                lc_msgs.append(AIMessage(content=row.content))
+        return lc_msgs
+
+    # ── Session & message persistence ─────────────────────────────────────────
+
+    @staticmethod
+    def _persist_exchange(
+        session_id: str,
+        user,
+        user_message: str,
+        assistant_reply: str,
+        escalated: bool,
+        knowledge_version: str,
+    ):
+        """
+        Upsert the AssistantSession and append two AssistantMessage rows
+        (user turn + assistant turn) atomically.
+        """
+        from django.db import transaction
+        from .models import AssistantSession, AssistantMessage
+
+        user_type = AssistantSession.UserType.VISITOR
+        if user is not None:
+            role_map = {
+                "candidate":  AssistantSession.UserType.CANDIDATE,
+                "recruiter":  AssistantSession.UserType.RECRUITER,
+                "admin":      AssistantSession.UserType.ADMIN,
+                "super_admin":AssistantSession.UserType.ADMIN,
+                "board":      AssistantSession.UserType.ADMIN,
+                "interviewer":AssistantSession.UserType.ADMIN,
+            }
+            user_type = role_map.get(getattr(user, "role", ""), AssistantSession.UserType.VISITOR)
+
+        try:
+            with transaction.atomic():
+                session, _ = AssistantSession.objects.get_or_create(
+                    session_id=session_id,
+                    defaults={
+                        "user":              user,
+                        "user_type":         user_type,
+                        "knowledge_version": knowledge_version,
+                    },
+                )
+                session.message_count += 1
+                if escalated:
+                    session.escalated = True
+                session.save(update_fields=["message_count", "escalated", "updated_at"])
+
+                AssistantMessage.objects.create(
+                    session=session,
+                    role=AssistantMessage.Role.USER,
+                    content=user_message,
+                )
+                AssistantMessage.objects.create(
+                    session=session,
+                    role=AssistantMessage.Role.ASSISTANT,
+                    content=assistant_reply,
+                    escalated=escalated,
+                )
+
+        except Exception as exc:
+            logger.warning(f"AssistantService: persist_exchange failed: {exc}")
+
     # ── Live context ──────────────────────────────────────────────────────────
 
     @classmethod
     def _fetch_live_context(cls, user) -> str:
-        """
-        Build a compact, read-only context block from the database.
-        Scoped strictly to what the user's role permits.
-        Returns an empty string for unauthenticated visitors.
-        """
         if user is None:
             return ""
-
         role  = getattr(user, "role", "")
         parts = []
-
         if role == "candidate":
             parts.extend(cls._candidate_context(user))
-        elif role in ("recruiter",):
+        elif role == "recruiter":
             parts.extend(cls._recruiter_context(user))
         elif role in ("admin", "super_admin"):
             parts.extend(cls._admin_context())
-        # interviewer / board — no live context fetched; knowledge doc is sufficient
-
         return "\n\n".join(parts)
 
     @staticmethod
@@ -213,71 +327,18 @@ class AssistantService:
                 f"{active_jobs} active jobs | {total_apps} total applications"
             )
 
-            stage_counts = (
-                Application.objects
-                .values("stage")
-                .annotate(n=Count("id"))
-                .order_by("stage")
-            )
-            if stage_counts.exists():
-                lines = [f"  {s['stage']}: {s['n']}" for s in stage_counts]
-                parts.append("Pipeline totals:\n" + "\n".join(lines))
-
         except Exception as exc:
             logger.warning(f"AssistantService: admin context fetch failed: {exc}")
         return parts
 
-    # ── Session management ────────────────────────────────────────────────────
-
-    @staticmethod
-    def _update_session(session_id: str, user, escalated: bool, knowledge_version: str):
-        try:
-            from .models import AssistantSession
-
-            user_type = "visitor"
-            if user is not None:
-                role = getattr(user, "role", "")
-                if role == "candidate":
-                    user_type = AssistantSession.UserType.CANDIDATE
-                elif role in ("recruiter",):
-                    user_type = AssistantSession.UserType.RECRUITER
-                elif role in ("admin", "super_admin", "board", "interviewer"):
-                    user_type = AssistantSession.UserType.ADMIN
-                else:
-                    user_type = AssistantSession.UserType.VISITOR
-
-            session, created = AssistantSession.objects.get_or_create(
-                session_id=session_id,
-                defaults={
-                    "user":              user,
-                    "user_type":         user_type,
-                    "knowledge_version": knowledge_version,
-                },
-            )
-            session.message_count += 1
-            if escalated:
-                session.escalated = True
-            session.save(update_fields=["message_count", "escalated", "updated_at"])
-
-        except Exception as exc:
-            logger.warning(f"AssistantService: session update failed: {exc}")
-
     # ── Escalation ────────────────────────────────────────────────────────────
 
     @staticmethod
-    def _create_escalation(
-        session_id: str,
-        user,
-        question: str,
-        context_snapshot: dict,
-    ):
-        """
-        Persist an EscalationTicket and notify admin staff.
-        Failures are logged but never raised — escalation must not break the chat flow.
-        """
+    def _create_escalation(session_id, user, question, context_snapshot):
         try:
             from .models import AssistantSession, EscalationTicket
             from apps.notifications.services import NotificationService
+            from django.contrib.auth import get_user_model
 
             session = AssistantSession.objects.filter(session_id=session_id).first()
             if not session:
@@ -292,8 +353,6 @@ class AssistantService:
                 user_email=getattr(user, "email", ""),
             )
 
-            # Notify admin team (HIGH priority)
-            from django.contrib.auth import get_user_model
             User = get_user_model()
             admins = User.objects.filter(role__in=["admin", "super_admin"], is_active=True)
             for admin in admins:
@@ -309,7 +368,6 @@ class AssistantService:
                     data={"ticket_id": str(ticket.id), "session_id": session_id},
                     priority="high",
                 )
-
             logger.info(f"AssistantService: escalation ticket {ticket.id} created.")
 
         except Exception as exc:

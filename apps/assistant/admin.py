@@ -12,7 +12,7 @@ class KnowledgeDocumentAdmin(admin.ModelAdmin):
     list_display  = ["title", "version", "is_active", "uploaded_by", "created_at"]
     list_filter   = ["is_active"]
     search_fields = ["title", "version"]
-    readonly_fields = ["cached_content", "created_at", "updated_at"]
+    readonly_fields = ["embed_status", "embed_error", "chunk_count", "created_at", "updated_at"]
     actions       = ["activate_document"]
 
     @admin.action(description="Activate selected document (deactivates others)")

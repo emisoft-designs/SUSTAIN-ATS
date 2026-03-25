@@ -1,21 +1,19 @@
 """
 apps/assistant/views.py
 
-Three view groups:
+New additions vs. original:
+  AssistantHistoryView  GET /api/v1/assistant/history/?session_id=<id>
+    Returns persisted messages for a session.
+    Visitors can only fetch their own active session.
+    Auth users can fetch any of their own sessions.
 
-  AssistantChatView          POST /api/v1/assistant/chat/
-    Open to all (AllowAny).  Resolves the user from the session cookie if
-    present.  Delegates entirely to AssistantService.reply().
+  AssistantEndSessionView  POST /api/v1/assistant/end-session/
+    Called by the sign-out view (or the accounts sign-out endpoint).
+    Triggers the end_auth_session Celery task which marks the session ended
+    and sends a notification to the user.
 
-  KnowledgeDocumentViewSet   /api/v1/assistant/knowledge/
-    Admin-only.  List, retrieve, upload, and activate knowledge documents.
-    Activation calls KnowledgeService.activate() which deactivates any
-    previous document and clears the module cache.
-
-  EscalationTicketViewSet    /api/v1/assistant/escalations/
-    Admin-only read + update (status, resolution_notes, assigned_to).
-    Ticket creation happens automatically inside AssistantService — never
-    directly from the client.
+All other views are unchanged except KnowledgeDocumentViewSet now shows
+embed_status and chunk_count in responses.
 """
 import logging
 from rest_framework import viewsets, status
@@ -34,6 +32,8 @@ from .serializers import (
     KnowledgeDocumentUploadSerializer,
     EscalationTicketSerializer,
     AssistantSessionSerializer,
+    AssistantHistoryQuerySerializer,
+    EndSessionSerializer,
 )
 
 logger = logging.getLogger("apps.assistant")
@@ -45,8 +45,7 @@ class AssistantChatView(ActionResponseMixin, APIView):
     """
     POST /api/v1/assistant/chat/
 
-    Role-aware AI assistant.  Open to all — unauthenticated visitors get a
-    restricted context; authenticated users get role-scoped live data.
+    Role-aware AI assistant with RAG.  Open to all.
     """
     permission_classes = [AllowAny]
 
@@ -61,10 +60,8 @@ class AssistantChatView(ActionResponseMixin, APIView):
         if not message:
             return self.error_response("message is required.")
 
-        # Guard: ensure LLM is configured
         from django.conf import settings
         if not getattr(settings, "GOOGLE_API_KEY", ""):
-            logger.warning("AssistantChatView: GOOGLE_API_KEY not configured.")
             return self.error_response(
                 "The AI assistant is not available right now. Please try again later."
             )
@@ -79,13 +76,69 @@ class AssistantChatView(ActionResponseMixin, APIView):
                 user=user,
             )
         except Exception as exc:
-            logger.error(f"AssistantChatView: unhandled error: {exc}", exc_info=True)
+            logger.error(f"AssistantChatView: {exc}", exc_info=True)
             return self.error_response("Assistant unavailable. Please try again later.")
 
         return self.success_response(data={
             "message":   result["reply"],
             "escalated": result["escalated"],
         })
+
+
+# ── History endpoint ───────────────────────────────────────────────────────────
+
+class AssistantHistoryView(ActionResponseMixin, APIView):
+    """
+    GET /api/v1/assistant/history/?session_id=<id>
+
+    Returns the message history for a session.
+
+    Visitors: only their own active session (session_id must match an active
+              visitor session row).
+    Auth users: any of their own sessions regardless of is_active.
+    """
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        session_id = request.query_params.get("session_id", "").strip()
+        if not session_id:
+            return self.error_response("session_id is required.")
+
+        user = request.user if request.user.is_authenticated else None
+
+        from .services import AssistantService
+        history = AssistantService.get_history(session_id=session_id, user=user)
+
+        return self.success_response(data={"messages": history})
+
+
+# ── End-session endpoint (called from sign-out) ───────────────────────────────
+
+class AssistantEndSessionView(ActionResponseMixin, APIView):
+    """
+    POST /api/v1/assistant/end-session/
+
+    Called by the accounts sign-out view after invalidating the auth token.
+    Fires the end_auth_session Celery task which:
+      1. Marks the session ended (is_active=False, ended_at=now).
+      2. Sends a SESSION_ENDED notification to the user.
+
+    Only authenticated users.  Visitors' sessions are pruned automatically
+    by the prune_visitor_sessions Celery beat task.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = EndSessionSerializer(data=request.data)
+        if not serializer.is_valid():
+            return self.error_response(serializer.errors)
+
+        session_id = serializer.validated_data["session_id"]
+
+        from .tasks import end_auth_session
+        end_auth_session.delay(session_id=session_id, user_id=str(request.user.id))
+
+        return self.success_response(message="Session ended.")
 
 
 # ── Knowledge document management ─────────────────────────────────────────────
@@ -95,13 +148,12 @@ class KnowledgeDocumentViewSet(ActionResponseMixin, viewsets.ModelViewSet):
     /api/v1/assistant/knowledge/
 
     CRUD for knowledge documents.  Admin-only.
-    POST with {title, version, document_url, notes} to upload a new document.
-    POST /activate/ on a specific document to make it the active context.
+    Activation triggers the async embedding pipeline.
     """
-    permission_classes   = [IsAuthenticated, IsAdminUser]
-    queryset             = KnowledgeDocument.objects.order_by("-created_at")
-    serializer_class     = KnowledgeDocumentSerializer
-    http_method_names    = ["get", "post", "patch", "delete"]
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    queryset           = KnowledgeDocument.objects.order_by("-created_at")
+    serializer_class   = KnowledgeDocumentSerializer
+    http_method_names  = ["get", "post", "patch", "delete"]
 
     def get_serializer_class(self):
         if self.action == "create":
@@ -115,15 +167,20 @@ class KnowledgeDocumentViewSet(ActionResponseMixin, viewsets.ModelViewSet):
     def activate(self, request, pk=None):
         """
         POST /api/v1/assistant/knowledge/{id}/activate/
-        Makes this document the active knowledge context.
-        Deactivates any previously active document and clears the cache.
+
+        Deactivates any current document, activates this one, and queues
+        the Celery embedding task.  embed_status transitions:
+          PENDING → EMBEDDING → READY  (or FAILED on error).
         """
         try:
             from .knowledge import KnowledgeService
             doc = KnowledgeService.activate(str(pk), activated_by=request.user)
             return self.success_response(
                 data=KnowledgeDocumentSerializer(doc).data,
-                message=f"Document '{doc.title}' v{doc.version} is now active.",
+                message=(
+                    f"Document '{doc.title}' v{doc.version} activated. "
+                    "Embedding is running in the background."
+                ),
             )
         except KnowledgeDocument.DoesNotExist:
             return self.error_response("Document not found.", status_code=status.HTTP_404_NOT_FOUND)
@@ -133,7 +190,7 @@ class KnowledgeDocumentViewSet(ActionResponseMixin, viewsets.ModelViewSet):
 
     @action(detail=False, methods=["get"], url_path="active")
     def get_active(self, request):
-        """GET /api/v1/assistant/knowledge/active/ — returns the currently active document."""
+        """GET /api/v1/assistant/knowledge/active/"""
         doc = KnowledgeDocument.objects.filter(is_active=True).order_by("-created_at").first()
         if not doc:
             return self.success_response(
@@ -147,28 +204,20 @@ class KnowledgeDocumentViewSet(ActionResponseMixin, viewsets.ModelViewSet):
 
 class EscalationTicketViewSet(ActionResponseMixin, viewsets.ModelViewSet):
     """
-    /api/v1/assistant/escalations/
-
-    Admin-only.  Tickets are created automatically by AssistantService.
-    Admins can list, retrieve, update status/resolution, and assign tickets.
+    /api/v1/assistant/escalations/   Admin-only.
     """
     permission_classes = [IsAuthenticated, IsAdminUser]
     queryset           = EscalationTicket.objects.select_related(
         "session", "user", "assigned_to"
     ).order_by("-created_at")
     serializer_class   = EscalationTicketSerializer
-    http_method_names  = ["get", "patch"]   # no manual creation or deletion
+    http_method_names  = ["get", "patch"]
 
     def partial_update(self, request, *args, **kwargs):
-        """
-        PATCH /api/v1/assistant/escalations/{id}/
-        Allowed fields: status, resolution_notes, assigned_to.
-        """
         ticket = self.get_object()
-        allowed_fields = {"status", "resolution_notes", "assigned_to"}
-        data = {k: v for k, v in request.data.items() if k in allowed_fields}
+        allowed = {"status", "resolution_notes", "assigned_to"}
+        data    = {k: v for k, v in request.data.items() if k in allowed}
 
-        # Auto-set resolved_at when status changes to resolved
         if data.get("status") == EscalationTicket.Status.RESOLVED and not ticket.resolved_at:
             from django.utils import timezone
             data["resolved_at"] = timezone.now()
@@ -184,7 +233,6 @@ class EscalationTicketViewSet(ActionResponseMixin, viewsets.ModelViewSet):
 
     @action(detail=False, methods=["get"], url_path="open")
     def list_open(self, request):
-        """GET /api/v1/assistant/escalations/open/ — all open tickets."""
         qs = self.get_queryset().filter(
             status__in=[EscalationTicket.Status.OPEN, EscalationTicket.Status.IN_REVIEW]
         )
@@ -195,9 +243,7 @@ class EscalationTicketViewSet(ActionResponseMixin, viewsets.ModelViewSet):
 
 class AssistantSessionViewSet(ActionResponseMixin, viewsets.ReadOnlyModelViewSet):
     """
-    /api/v1/assistant/sessions/
-
-    Read-only session analytics for admins.
+    /api/v1/assistant/sessions/   Read-only. Admin-only.
     """
     permission_classes = [IsAuthenticated, IsAdminUser]
     queryset           = AssistantSession.objects.select_related("user").order_by("-created_at")
