@@ -56,11 +56,12 @@ export function SignInForm() {
             setResetSent(true)
             toast.success(res.detail ?? 'Password reset link sent! Check your inbox.')
         } catch (err: any) {
-            const message =
+            const raw =
                 err?.data?.detail ??
                 err?.data?.email?.[0] ??
                 err?.message ??
                 'Failed to send reset link. Please try again.'
+            const message = typeof raw === 'string' ? raw : 'Failed to send reset link. Please try again.'
             toast.error(message)
         } finally {
             setResetLoading(false)
@@ -78,11 +79,13 @@ export function SignInForm() {
         try {
             await login(data.email, data.password)
         } catch (err: any) {
-            const message =
+            const raw =
                 err?.data?.detail ??
                 err?.data?.non_field_errors?.[0] ??
                 err?.message ??
                 'Invalid credentials. Please try again.'
+            // Guard: toast only accepts strings — detail can be an object in some DRF error shapes.
+            const message = typeof raw === 'string' ? raw : 'Invalid credentials. Please try again.'
             toast.error(message)
         } finally {
             setIsSubmitting(false)

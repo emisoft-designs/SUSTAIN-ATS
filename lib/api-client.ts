@@ -291,15 +291,25 @@ class ApiClient {
     status: number;
     data: unknown;
   } {
-    const data = error.response?.data as Record<string, string> | undefined;
+    const data = error.response?.data as Record<string, unknown> | undefined;
+
+    // Extract a human-readable string from common DRF/backend error shapes.
+    // We guard with typeof checks because TypeScript casts don't enforce at runtime —
+    // `detail` could be an array (field-level DRF errors) or a nested object.
+    const toStr = (v: unknown): string | null => {
+      if (typeof v === "string" && v) return v;
+      if (Array.isArray(v) && typeof v[0] === "string") return v[0];
+      return null;
+    };
+
+    const message =
+      toStr(data?.message) ??
+      toStr(data?.detail) ??
+      error.message ??
+      "An unexpected error occurred";
+
     return {
-      // Check the backend's ActionResponseMixin shape first ({status, message}),
-      // then DRF's default detail field, then the Axios network-level message.
-      message:
-        data?.message ||
-        data?.detail ||
-        error.message ||
-        "An unexpected error occurred",
+      message,
       status: error.response?.status || 500,
       data: error.response?.data,
     };
