@@ -210,6 +210,11 @@ SECURE_HSTS_SECONDS           = int(os.getenv("SECURE_HSTS_SECONDS", "31536000")
 SECURE_HSTS_INCLUDE_SUBDOMAINS = os.getenv("SECURE_HSTS_INCLUDE_SUBDOMAINS", "True").lower() in ("true", "1")
 SECURE_HSTS_PRELOAD           = os.getenv("SECURE_HSTS_PRELOAD", "False").lower() in ("true", "1")
 
+# Cloud Run terminates HTTPS and forwards requests to the container as HTTP.
+# Without this, Django sees scheme=http and the CSRF referer check fails because
+# the browser sends Referer: https://... — the scheme mismatch causes a 403.
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 

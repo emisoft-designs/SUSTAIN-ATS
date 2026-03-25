@@ -6,6 +6,19 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.6.6] — 2026-03-25
+
+### Fixed — Django admin CSRF 403 on Cloud Run
+
+#### `config/settings.py`
+- Added `SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")`.
+  Cloud Run terminates HTTPS at the load balancer and forwards requests to the
+  container as plain HTTP. Without this setting Django computed the current
+  origin as `http://…`, while the browser's `Referer` header contained
+  `https://…`, causing every admin login POST to fail with a CSRF 403.
+
+---
+
 ## [2.6.5] — 2026-03-25
 
 ### Fixed — Interview pipeline alignment & automation
