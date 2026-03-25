@@ -55,11 +55,19 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
         // Cross-role guard: redirect the user if they are in another role's section.
         // e.g. a "candidate" visiting /recruiter/* is sent to /candidate/{id}/.
         // ID-scoped roles embed the user ID in the URL path.
-        const ID_SCOPED_ROLES = new Set(["candidate", "recruiter", "interviewer", "admin", "super_admin", "board"])
-        const dashboardRoute = ID_SCOPED_ROLES.has(user!.role)
-            ? `/${user!.role}/${user!.id}/`
-            : (ROLE_ROUTES[user!.role] ?? "/sign-in")
-        const rolePrefix = "/" + user!.role  // e.g. "/candidate", "/recruiter"
+        //
+        // IMPORTANT: super_admin uses the /admin prefix — not /super_admin.
+        // Keep in sync with dashboard/route.ts ROLE_BASE.
+        const ROLE_PATH: Record<string, string> = {
+            candidate:   "/candidate",
+            recruiter:   "/recruiter",
+            interviewer: "/interviewer",
+            admin:       "/admin",
+            super_admin: "/admin",
+            board:       "/board",
+        }
+        const rolePrefix    = ROLE_PATH[user!.role] ?? `/${user!.role}`
+        const dashboardRoute = `${rolePrefix}/${user!.id}/`
         if (!pathname.startsWith(rolePrefix)) {
             router.replace(dashboardRoute)
         }

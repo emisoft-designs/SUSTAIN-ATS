@@ -9,6 +9,15 @@ Version numbers are kept in sync with the server releases they are paired with:
 
 ---
 
+## [2.6.8] — 2026-03-25
+
+### Fixed — `super_admin` redirected to 404 after login
+
+#### `components/auth/auth-guard.tsx`
+- Added `ROLE_PATH` map (mirroring `dashboard/route.ts` `ROLE_BASE`) so the cross-role guard computes the correct URL prefix for each role. Previously the guard derived the prefix directly from `user.role`, producing `/super_admin/{id}/` for super-admin users — a route that does not exist. `super_admin` now correctly resolves to the `/admin` prefix, matching the server-side redirect in `dashboard/route.ts`.
+
+---
+
 ## [2.6.5] — 2026-03-25
 
 ### Fixed — Interview system type alignment & build
