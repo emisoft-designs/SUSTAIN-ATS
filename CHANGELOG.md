@@ -6,6 +6,42 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.6.3] — 2026-03-25
+
+### Added — `apps/assistant`: multi-source knowledge ingestion (PDF, DOCX, Google Drive)
+
+#### `apps/assistant/models.py`
+- **`KnowledgeDocument.source_type`** — new `CharField` with choices `url` (default) and `gdrive`.
+  - `url`: fetches content from any direct URL; format auto-detected from extension (`.md` → Markdown, `.pdf` → PDF, `.docx` → DOCX).
+  - `gdrive`: loads documents from a Google Drive folder or single document via `GoogleDriveLoader`.
+
+#### `apps/assistant/knowledge.py`
+- Multi-source ingestion pipeline — `ingest_document` now calls `_fetch_content(doc)`.
+- `_fetch_url_content(url)` — replaces `_fetch_markdown`; auto-detects `.pdf` (pypdf), `.docx` (docx2txt), or plain text/Markdown.
+- `_fetch_gdrive_content(url)` — new; uses `langchain_google_community.GoogleDriveLoader` with a service account key (`GOOGLE_SERVICE_ACCOUNT_FILE` or `GOOGLE_APPLICATION_CREDENTIALS` env var). Supports `/folders/<ID>`, `/document/d/<ID>`, and `/file/d/<ID>` URL patterns.
+- `fallback_k0.md` path resolved relative to `__file__` — fixes `FileNotFoundError` when Django's working directory differs from the module directory.
+
+#### `apps/assistant/views.py`
+- `POST /api/v1/assistant/knowledge/upload-file/` — new admin action. Accepts a multipart file upload (PDF, DOCX, Markdown), uploads to the Supabase `knowledge-docs` bucket via the service-role client, and returns the public URL.
+
+#### `apps/assistant/serializers.py`
+- `source_type` added to `KnowledgeDocumentSerializer` and `KnowledgeDocumentUploadSerializer`.
+
+#### `apps/assistant/admin.py`
+- `list_display` / `list_filter` updated to surface `source_type` and `embed_status`.
+
+#### Migrations
+- `0002` — creates `AssistantMessage`, `KnowledgeChunk` (pgvector 384-dim), and new fields on existing models.
+- `0003` — adds `source_type` to `KnowledgeDocument`.
+
+### Fixed — `apps/assistant`
+- `services.py`: `GOOGLE_API_KEY` passed explicitly via `api_key` alias to `init_chat_model`.
+- `views.py`: removed stale `OPENAI_API_KEY` check from assistant availability guard.
+- `knowledge.py`: `EMBEDDING_DIM` corrected from 1536 → 384 (all-MiniLM-L6-v2); OpenAI embedder removed, sentence-transformers only.
+- `admin.py`: removed stale `cached_content` from `readonly_fields`.
+
+---
+
 ## [2.6.2] — 2026-03-25
 
 ### Fixed

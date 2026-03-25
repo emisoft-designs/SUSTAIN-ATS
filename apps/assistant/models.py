@@ -87,11 +87,22 @@ class KnowledgeDocument(models.Model):
         READY      = "ready",      "Ready"
         FAILED     = "failed",     "Embedding failed"
 
+    class SourceType(models.TextChoices):
+        URL    = "url",    "URL (Markdown, PDF, or DOCX)"
+        GDRIVE = "gdrive", "Google Drive (folder or document)"
+
     id            = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     title         = models.CharField(max_length=255)
     version       = models.CharField(max_length=50, default="1.0")
+    source_type   = models.CharField(
+        max_length=20, choices=SourceType.choices, default=SourceType.URL, db_index=True,
+        help_text="How the document content is fetched during embedding.",
+    )
     document_url  = models.URLField(
-        help_text="Supabase storage URL for the uploaded Markdown file."
+        help_text=(
+            "For 'url': direct link to a .md, .pdf, or .docx file. "
+            "For 'gdrive': full Google Drive folder or document URL."
+        )
     )
     is_active     = models.BooleanField(
         default=False, db_index=True,

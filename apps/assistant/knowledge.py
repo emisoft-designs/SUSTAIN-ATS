@@ -51,8 +51,11 @@ def load_markdown(file_path: str) -> str:
     return content
 
 
-# Usage
-FALLBACK_KNOWLEDGE_TEXT = load_markdown("fallback_k0.md")
+# Usage — resolve relative to this file so it works regardless of cwd
+import os as _os
+FALLBACK_KNOWLEDGE_TEXT = load_markdown(
+    _os.path.join(_os.path.dirname(__file__), "fallback_k0.md")
+)
 FALLBACK_KNOWLEDGE = textwrap.dedent(FALLBACK_KNOWLEDGE_TEXT).strip()
 
 
@@ -192,6 +195,11 @@ class KnowledgeService:
         """
         Full ingestion pipeline for a KnowledgeDocument.
         Called by the embed_knowledge_document Celery task.
+
+        Source routing
+        --------------
+        source_type='url'    → fetch URL, auto-detect format (.md / .pdf / .docx)
+        source_type='gdrive' → load via GoogleDriveLoader (service account required)
         """
         from .models import KnowledgeDocument, KnowledgeChunk
 
@@ -200,11 +208,11 @@ class KnowledgeService:
         doc.save(update_fields=["embed_status"])
 
         try:
-            # 1. Fetch raw Markdown
-            raw_md = cls._fetch_markdown(doc.document_url)
+            # 1. Fetch raw text (source-type aware)
+            raw_text = cls._fetch_content(doc)
 
             # 2. Parse role annotations and split into (text, min_role, section) tuples
-            annotated_chunks = cls._parse_and_chunk(raw_md)
+            annotated_chunks = cls._parse_and_chunk(raw_text)
 
             # 3. Delete old chunks for this document
             KnowledgeChunk.objects.filter(document=doc).delete()
@@ -257,11 +265,120 @@ class KnowledgeService:
         cls._query_cache[text] = embedding
         return embedding
 
+    @classmethod
+    def _fetch_content(cls, doc) -> str:
+        """Route to the correct fetcher based on doc.source_type."""
+        if doc.source_type == "gdrive":
+            return cls._fetch_gdrive_content(doc.document_url)
+        return cls._fetch_url_content(doc.document_url)
+
     @staticmethod
-    def _fetch_markdown(url: str) -> str:
-        response = requests.get(url, timeout=15)
+    def _fetch_url_content(url: str) -> str:
+        """
+        Fetch content from a direct URL.
+        Auto-detects format from the URL path extension:
+          .pdf  → extract text via pypdf
+          .docx → extract text via docx2txt
+          other → return raw text (Markdown / plain text)
+        """
+        from urllib.parse import urlparse
+
+        response = requests.get(url, timeout=30)
         response.raise_for_status()
+
+        path = urlparse(url).path.lower()
+
+        if path.endswith(".pdf"):
+            import io
+            from pypdf import PdfReader
+            reader = PdfReader(io.BytesIO(response.content))
+            pages = [page.extract_text() or "" for page in reader.pages]
+            return "\n\n".join(p for p in pages if p.strip())
+
+        if path.endswith(".docx"):
+            import io
+            import docx2txt
+            return docx2txt.process(io.BytesIO(response.content))
+
+        # Default: plain text / Markdown
         return response.text
+
+    @staticmethod
+    def _fetch_gdrive_content(url: str) -> str:
+        """
+        Load documents from a Google Drive folder or document URL via
+        langchain_google_community.GoogleDriveLoader.
+
+        Authentication
+        --------------
+        Provide a service account JSON whose path is set via one of:
+          • settings.GOOGLE_SERVICE_ACCOUNT_FILE
+          • GOOGLE_SERVICE_ACCOUNT_FILE env var
+          • GOOGLE_APPLICATION_CREDENTIALS env var  (standard GCP)
+
+        The service account must have read access to the Drive folder/document
+        (share the folder/doc with the service account email).
+
+        Supported URL patterns
+        ----------------------
+          Folder:   https://drive.google.com/drive/folders/<FOLDER_ID>
+          Document: https://docs.google.com/document/d/<DOC_ID>/edit
+          File:     https://drive.google.com/file/d/<FILE_ID>/view
+        """
+        import os
+        import re
+        from pathlib import Path
+        from langchain_google_community import GoogleDriveLoader
+        from django.conf import settings
+
+        # Resolve service account key
+        key_file = (
+            getattr(settings, "GOOGLE_SERVICE_ACCOUNT_FILE", None)
+            or os.getenv("GOOGLE_SERVICE_ACCOUNT_FILE")
+            or os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+        )
+        if not key_file or not Path(key_file).exists():
+            raise FileNotFoundError(
+                "Google Drive ingestion requires a service account key file. "
+                "Set GOOGLE_SERVICE_ACCOUNT_FILE (or GOOGLE_APPLICATION_CREDENTIALS) "
+                "to the absolute path of your service account JSON, and ensure the "
+                "service account has read access to the Drive folder/document."
+            )
+        key_path = Path(key_file)
+
+        # Extract IDs from URL
+        folder_match = re.search(r"/folders/([a-zA-Z0-9_-]+)", url)
+        doc_match    = re.search(r"/document/d/([a-zA-Z0-9_-]+)", url)
+        file_match   = re.search(r"/file/d/([a-zA-Z0-9_-]+)", url)
+
+        if folder_match:
+            loader = GoogleDriveLoader(
+                service_account_key=key_path,
+                folder_id=folder_match.group(1),
+                recursive=True,
+            )
+        elif doc_match:
+            loader = GoogleDriveLoader(
+                service_account_key=key_path,
+                document_ids=[doc_match.group(1)],
+            )
+        elif file_match:
+            loader = GoogleDriveLoader(
+                service_account_key=key_path,
+                file_ids=[file_match.group(1)],
+            )
+        else:
+            raise ValueError(
+                f"Cannot extract a Google Drive folder/document/file ID from: {url}\n"
+                "Expected a URL containing /folders/<ID>, /document/d/<ID>, "
+                "or /file/d/<ID>."
+            )
+
+        docs = loader.load()
+        if not docs:
+            raise ValueError("Google Drive loader returned no documents — check sharing permissions.")
+
+        return "\n\n".join(d.page_content for d in docs if d.page_content.strip())
 
     @staticmethod
     def _parse_and_chunk(markdown: str) -> list[dict]:

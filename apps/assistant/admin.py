@@ -9,8 +9,8 @@ from .models import KnowledgeDocument, AssistantSession, EscalationTicket
 
 @admin.register(KnowledgeDocument)
 class KnowledgeDocumentAdmin(admin.ModelAdmin):
-    list_display  = ["title", "version", "is_active", "uploaded_by", "created_at"]
-    list_filter   = ["is_active"]
+    list_display  = ["title", "version", "source_type", "embed_status", "is_active", "uploaded_by", "created_at"]
+    list_filter   = ["is_active", "source_type", "embed_status"]
     search_fields = ["title", "version"]
     readonly_fields = ["embed_status", "embed_error", "chunk_count", "created_at", "updated_at"]
     actions       = ["activate_document"]

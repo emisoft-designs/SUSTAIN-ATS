@@ -49,7 +49,7 @@ class KnowledgeDocumentSerializer(serializers.ModelSerializer):
     class Meta:
         model  = KnowledgeDocument
         fields = [
-            "id", "title", "version", "document_url", "is_active",
+            "id", "title", "version", "source_type", "document_url", "is_active",
             "embed_status", "embed_error", "chunk_count",
             "notes", "uploaded_by_email", "created_at", "updated_at",
         ]
@@ -65,7 +65,7 @@ class KnowledgeDocumentSerializer(serializers.ModelSerializer):
 class KnowledgeDocumentUploadSerializer(serializers.ModelSerializer):
     class Meta:
         model  = KnowledgeDocument
-        fields = ["title", "version", "document_url", "notes"]
+        fields = ["title", "version", "source_type", "document_url", "notes"]
 
 
 class EscalationTicketSerializer(serializers.ModelSerializer):

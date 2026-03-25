@@ -188,6 +188,67 @@ class KnowledgeDocumentViewSet(ActionResponseMixin, viewsets.ModelViewSet):
             logger.error(f"activate error: {exc}", exc_info=True)
             return self.error_response("Failed to activate document.")
 
+    @action(detail=False, methods=["post"], url_path="upload-file")
+    def upload_file(self, request):
+        """
+        POST /api/v1/assistant/knowledge/upload-file/
+
+        Accepts a multipart file upload (PDF, DOCX, or Markdown), stores it
+        in the Supabase 'knowledge-docs' bucket via the service-role client,
+        and returns the public URL.  The URL can then be used as document_url
+        when creating a KnowledgeDocument record.
+        """
+        import uuid as _uuid
+        from apps.users.supabase_client import get_supabase_admin_client
+
+        file = request.FILES.get("file")
+        if not file:
+            return self.error_response("No file provided.")
+
+        ALLOWED = {
+            "application/pdf":                                                           ".pdf",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document":  ".docx",
+            "text/markdown":                                                             ".md",
+            "text/plain":                                                                ".md",
+        }
+        # Normalise the content-type (strip parameters like "; charset=utf-8")
+        mime = (file.content_type or "").split(";")[0].strip()
+        ext  = ALLOWED.get(mime)
+
+        if ext is None:
+            # Fall back to file extension check for browsers that send wrong MIME
+            name = (file.name or "").lower()
+            if name.endswith(".pdf"):
+                ext = ".pdf"
+            elif name.endswith(".docx"):
+                ext = ".docx"
+            elif name.endswith((".md", ".txt")):
+                ext = ".md"
+            else:
+                return self.error_response(
+                    f"Unsupported file type '{mime}'. Allowed: PDF, DOCX, Markdown."
+                )
+
+        filename = f"{_uuid.uuid4()}{ext}"
+
+        try:
+            client  = get_supabase_admin_client()
+            content = file.read()
+            client.storage.from_("knowledge-docs").upload(
+                path=filename,
+                file=content,
+                file_options={"content-type": mime or f"application/{ext.lstrip('.')}"},
+            )
+            public_url = client.storage.from_("knowledge-docs").get_public_url(filename)
+        except Exception as exc:
+            logger.error(f"knowledge upload_file failed: {exc}", exc_info=True)
+            return self.error_response("File upload failed. Check Supabase storage configuration.")
+
+        return self.success_response(
+            data={"url": public_url, "filename": filename},
+            message="File uploaded successfully.",
+        )
+
     @action(detail=False, methods=["get"], url_path="active")
     def get_active(self, request):
         """GET /api/v1/assistant/knowledge/active/"""

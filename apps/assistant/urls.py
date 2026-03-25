@@ -8,6 +8,7 @@ GET    /api/v1/assistant/history/                    AssistantHistoryView       
 POST   /api/v1/assistant/end-session/                AssistantEndSessionView      (NEW)
 GET    /api/v1/assistant/knowledge/                  KnowledgeDocumentViewSet.list
 POST   /api/v1/assistant/knowledge/                  KnowledgeDocumentViewSet.create
+POST   /api/v1/assistant/knowledge/upload-file/      KnowledgeDocumentViewSet.upload_file
 GET    /api/v1/assistant/knowledge/active/           KnowledgeDocumentViewSet.get_active
 GET    /api/v1/assistant/knowledge/{id}/             KnowledgeDocumentViewSet.retrieve
 PATCH  /api/v1/assistant/knowledge/{id}/             KnowledgeDocumentViewSet.partial_update
