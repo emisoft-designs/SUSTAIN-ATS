@@ -9,6 +9,41 @@ Version numbers are kept in sync with the server releases they are paired with:
 
 ---
 
+## [2.6.0] — 2026-03-25
+
+### Features
+
+#### `components/recruiter/dashboard.tsx`
+- **Recruiter dashboard overhaul** — replaced placeholder stats with live data from `useRecruiterDashboard`, `useApplications`, and `useJobs` hooks.
+- Recent Applications section shows the latest 6 candidates with name initials, stage badge, and applied date.
+- Active Jobs section lists up to 4 open jobs with applicant counts.
+- Fixed navigation links: "Post New Job", "View All Applications", and "Manage All Jobs" now include the required `/[id]/` path segment (were pointing to non-existent `/recruiter/jobs` etc.).
+
+#### `app/(auth)/layout.tsx`
+- **Auth guard** — authenticated users visiting `/sign-in`, `/sign-up`, or any sign-up variant are now redirected to `/dashboard` instead of seeing the form. Shows `PageSpinner` while session is resolving.
+
+### Fixed
+
+#### `components/jobs/jobs-list.tsx` · `app/(protected)/candidate/[id]/jobs/page.tsx`
+- Gated AI-match badge and authenticated actions (Save, Apply) behind `isAuthenticated` — unauthenticated users on the public jobs page no longer see "Quick Apply" buttons that would silently fail.
+- Added "Sign Up to Apply" CTA for unauthenticated visitors.
+
+#### `hooks/use-auth.ts`
+- Prevented stale `isAuthenticated=true` state persisting after `session_exp` cookie expired on the client, eliminating a flash of protected content before the next request confirmed the session was gone.
+
+#### `components/auth/sign-in-form.tsx` · `lib/api-client.ts`
+- Hardened `toast.error()` calls against non-string DRF error shapes. `detail` can be an object or array in some error responses; a `typeof` guard now ensures only strings reach the Toaster (fixes "Objects are not valid as a React child" runtime crash).
+- `normalizeError` in `api-client.ts` updated with a `toStr()` helper that safely handles `string`, `string[]`, and object `detail` values.
+
+#### `components/candidate/recommended-job-cards.tsx`
+- **Quick Apply** button now opens the `QuickApplyModal` inline instead of navigating to `/jobs/${id}/apply` (which returned 404). Uses the existing `matchScoreToUIJobPost` converter and wires up `useCreateApplication`.
+- Fixed "Complete Profile" and "View All" links — were plain double-quoted strings containing `${candidateId}` literally (not interpolated); converted to template literals.
+
+#### `components/candidate/application-timeline.tsx`
+- Fixed "Browse Jobs" empty-state link — same broken double-quoted string pattern; converted to template literal.
+
+---
+
 ## [2.5.0] — 2026-03-24
 
 ### Features — Responsive Job Grid, Pagination & View-Job Dialog Improvements

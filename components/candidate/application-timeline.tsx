@@ -388,7 +388,7 @@ export function ApplicationTimeline({ applications, loading, onWithdraw }: Appli
           Start browsing jobs to find your next opportunity.
         </p>
         <Button className="gradient-brand text-white mt-2" asChild>
-          <a href="/candidate/${candidateId}/jobs">Browse Jobs</a>
+          <a href={`/candidate/${candidateId}/jobs`}>Browse Jobs</a>
         </Button>
       </div>
     )

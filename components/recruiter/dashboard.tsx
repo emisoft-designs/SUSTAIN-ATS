@@ -182,7 +182,7 @@ export default function RecruiterDashboardPage() {
           </p>
         </div>
         <Button className="gradient-brand text-white shadow-sm gap-2 self-start sm:self-auto" asChild>
-          <a href="/recruiter/jobs">
+          <a href={`/recruiter/${user?.id}/jobs`}>
             <Sparkles className="w-4 h-4" />Post New Job
           </a>
         </Button>
@@ -246,7 +246,7 @@ export default function RecruiterDashboardPage() {
               </CardContent>
               <CardFooter className="pt-1">
                 <Button variant="ghost" size="sm" className="w-full text-xs text-muted-foreground gap-1" asChild>
-                  <a href="/recruiter/applications">
+                  <a href={`/recruiter/${user?.id}/applications`}>
                     View All Applications <ArrowRight className="w-3.5 h-3.5" />
                   </a>
                 </Button>
@@ -336,7 +336,7 @@ export default function RecruiterDashboardPage() {
               </CardContent>
               <CardFooter className="pt-1">
                 <Button variant="ghost" size="sm" className="w-full text-xs text-muted-foreground gap-1" asChild>
-                  <a href="/recruiter/jobs">
+                  <a href={`/recruiter/${user?.id}/jobs`}>
                     Manage All Jobs <ArrowRight className="w-3.5 h-3.5" />
                   </a>
                 </Button>

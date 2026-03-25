@@ -9,6 +9,7 @@ import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { Shield, ArrowLeft, Home, Globe } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { PageSpinner } from '@/components/ui/spinner';
 import { useAuth } from '@/hooks/use-auth';
 
 const programStats = [
@@ -32,11 +33,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
   // While the session is resolving (or redirect is in-flight) render a
   // centred spinner so the auth form never flashes to an authenticated user.
   if (isLoading || isAuthenticated) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" aria-label="Redirecting…" />
-      </div>
-    );
+    return <PageSpinner message="Checking session…" />;
   }
 
   return (
