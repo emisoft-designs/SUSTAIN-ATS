@@ -56,6 +56,13 @@ services:
       DB_HOST: ${DB_DIRECT_HOST}
       DB_PORT: ${DB_DIRECT_PORT:-5432}
       DB_USER: ${DB_DIRECT_USER:-postgres}
+      # ── Pooler fallback — used by wait_for_db if direct is unreachable ──────
+      # DB_HOST / DB_PORT / DB_USER come from .env (pooler values).
+      # wait_for_db tries DB_HOST first; if it fails it patches settings live
+      # and retries on DB_FALLBACK_HOST so the whole process uses the pooler.
+      DB_FALLBACK_HOST: ${DB_HOST}
+      DB_FALLBACK_PORT: ${DB_PORT:-6543}
+      DB_FALLBACK_USER: ${DB_USER}
 
   celery:
     volumes:
@@ -67,6 +74,9 @@ services:
       DB_HOST: ${DB_DIRECT_HOST}
       DB_PORT: ${DB_DIRECT_PORT:-5432}
       DB_USER: ${DB_DIRECT_USER:-postgres}
+      DB_FALLBACK_HOST: ${DB_HOST}
+      DB_FALLBACK_PORT: ${DB_PORT:-6543}
+      DB_FALLBACK_USER: ${DB_USER}
 
   celery-beat:
     environment:
@@ -74,3 +84,6 @@ services:
       DB_HOST: ${DB_DIRECT_HOST}
       DB_PORT: ${DB_DIRECT_PORT:-5432}
       DB_USER: ${DB_DIRECT_USER:-postgres}
+      DB_FALLBACK_HOST: ${DB_HOST}
+      DB_FALLBACK_PORT: ${DB_PORT:-6543}
+      DB_FALLBACK_USER: ${DB_USER}
