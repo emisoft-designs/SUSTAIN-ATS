@@ -1,6 +1,7 @@
 export * from "./auth.service"
 export * from "./admin.service"
 export * from "./assistant.service"
+export * from "./knowledge.service"
 export * from "./analytics.service"
 export * from "./applications.service"
 export * from "./candidate.service"

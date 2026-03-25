@@ -6,7 +6,7 @@ import {
   LayoutDashboard, Search, Briefcase, MessageSquare, BarChart3,
   Settings, User, ClipboardList, Calendar, CalendarDays,
   Star, FileText, Users, Building2, Shield, TrendingUp,
-  DollarSign, Globe, Bell, Sparkles,
+  DollarSign, Globe, Bell, Sparkles, BookOpen,
   LucideIcon,
 } from "lucide-react"
 
@@ -386,6 +386,7 @@ export const ADMIN_DASHBOARD_SIDENAV_ITEMS = [
   { href: "/admin/[id]/audit-logs",               label: "Audit Logs",         icon: Shield },
   { href: "/admin/[id]/notifications",            label: "Notifications",      icon: Bell },
   { href: "/admin/[id]/email",                    label: "Email",              icon: MessageSquare },
+  { href: "/admin/[id]/knowledge",                 label: "Knowledge Base",     icon: BookOpen },
   { href: "/admin/[id]/system-config",            label: "System Config",      icon: Settings },
   // These below are not needed as they are already part of the User Nav
   // { href: "/admin/[id]/help",          label: "Get Help",     icon: HelpCircle },

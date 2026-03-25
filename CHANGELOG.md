@@ -9,6 +9,36 @@ Version numbers are kept in sync with the server releases they are paired with:
 
 ---
 
+## [2.6.3] — 2026-03-25
+
+### Added — Admin Knowledge Base management UI
+
+#### `services/knowledge.service.ts` (new)
+Full service layer for the assistant knowledge management API:
+- `listDocuments`, `getActiveDocument`, `createDocument`, `updateDocument`, `deleteDocument`, `activateDocument`
+- `uploadFile(file)` — multipart upload to Django → Supabase `knowledge-docs` bucket; returns public URL
+- `listEscalations`, `listOpenEscalations`, `updateEscalation`
+
+#### `hooks/use-knowledge.ts` (new)
+React Query hooks: `useKnowledgeDocuments`, `useActiveKnowledgeDocument`, `useCreateKnowledgeDocument`, `useDeleteKnowledgeDocument`, `useActivateKnowledgeDocument`, `useUploadKnowledgeFile`, `useEscalations`, `useOpenEscalations`, `useUpdateEscalation`.
+
+#### `components/admin/knowledge.tsx` (new)
+Admin Knowledge Base page component:
+- Lists all knowledge documents as cards showing title, version, source type (URL/Google Drive), embed status badge (Pending / Embedding / Ready / Failed), chunk count, and uploader.
+- **Add Document dialog** — source type selector (File Upload/URL vs Google Drive), drag-and-drop file picker for PDF/DOCX/Markdown with "or paste a URL" fallback, Google Drive URL input with service account hint.
+- **Activate** — one-click activation deactivates the current document and starts background embedding.
+- **Delete** — alert dialog with active-document warning.
+- Open Escalation Tickets section — lists unresolved assistant escalations with inline status transitions (Open → In Review → Resolved).
+
+#### `app/(protected)/admin/[id]/knowledge/page.tsx` (new)
+Route for the knowledge management page.
+
+#### `constants/index.ts`
+- `BookOpen` icon added to lucide-react import.
+- `Knowledge Base` entry added to `ADMIN_DASHBOARD_SIDENAV_ITEMS` (between Email and System Config).
+
+---
+
 ## [2.6.0] — 2026-03-25
 
 ### Features
