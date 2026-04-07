@@ -1,0 +1,77 @@
+# =============================
+# Dockerfile.worker — Celery ML
+# =============================
+
+ARG TORCH_VARIANT=cpu
+
+FROM python:3.13-slim AS builder
+
+ARG TORCH_VARIANT
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=ghcr.io/astral-sh/uv:0.10.9 /uv /bin/
+
+# Same reason as Dockerfile: force system Python so venv symlinks are valid
+# when copied to the runtime stage (both stages share python:3.13-slim).
+ENV UV_PYTHON_PREFERENCE=only-system
+
+COPY pyproject.toml uv.lock ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-install-project --no-dev
+
+COPY . .
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-dev
+
+# Install PyTorch (variant-controlled)
+RUN --mount=type=cache,target=/root/.cache/uv \
+    if [ "$TORCH_VARIANT" = "cpu" ]; then \
+        uv pip install --python .venv/bin/python torch --index-url https://download.pytorch.org/whl/cpu; \
+    else \
+        uv pip install --python .venv/bin/python torch --index-url https://download.pytorch.org/whl/${TORCH_VARIANT}; \
+    fi
+
+# Install ML libs
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --python .venv/bin/python \
+        sentence-transformers transformers
+
+# =============================
+# Runtime
+# =============================
+FROM python:3.13-slim
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libpq5 curl \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN useradd -m -u 1001 django
+
+COPY --from=ghcr.io/astral-sh/uv:0.10.9 /uv /bin/
+
+ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1 \
+    UV_PYTHON_PREFERENCE=only-system \
+    HF_HOME=/tmp/huggingface \
+    TRANSFORMERS_CACHE=/tmp/huggingface
+
+COPY --from=builder --chown=django:django /app /app
+
+# Both directories are created by root here (not in the builder), so they
+# won't appear in the COPY above.  Explicitly hand ownership to django so the
+# process can write logs and download model files at runtime.
+RUN mkdir -p /tmp/huggingface /app/logs \
+ && chown -R django:django /tmp/huggingface /app/logs
+
+USER django
+
+ENTRYPOINT ["python", "manage.py", "start"]
+CMD ["worker"]

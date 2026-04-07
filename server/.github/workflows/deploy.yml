@@ -1,0 +1,298 @@
+name: Deploy to Google Cloud Run
+
+on:
+  push:
+    branches: [main]
+
+env:
+  PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+  REGION: ${{ secrets.GCP_REGION }}           # e.g. europe-west1
+  SERVICE: sustain-ats-server
+  IMAGE: ${{ secrets.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/sustain-ats-server/sustain-ats-server
+
+jobs:
+  deploy:
+    name: Build & Deploy
+    runs-on: ubuntu-latest
+
+    steps:
+      # ── 1. Checkout ──────────────────────────────────────────────────────────
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # ── 2. Authenticate to Google Cloud ──────────────────────────────────────
+      - name: Authenticate to GCP
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      # ── 3. Set up Cloud SDK ───────────────────────────────────────────────────
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      # ── 4. Configure Docker to use gcloud credential helper ───────────────────
+      - name: Configure Docker
+        run: gcloud auth configure-docker ${{ secrets.GCP_REGION }}-docker.pkg.dev --quiet
+
+      # ── 5. Build & push image ─────────────────────────────────────────────────
+      # Uses the previously pushed `latest` tag as a layer cache so unchanged
+      # layers are not re-downloaded on every run.  Falls back gracefully when
+      # no prior image exists (first deploy).
+      - name: Build and push Docker image
+        run: |
+          docker pull "$IMAGE:latest" 2>/dev/null || true
+          docker build \
+            --cache-from "$IMAGE:latest" \
+            --tag "$IMAGE:${{ github.sha }}" \
+            --tag "$IMAGE:latest" \
+            .
+          docker push "$IMAGE:${{ github.sha }}"
+          docker push "$IMAGE:latest"
+
+      # ── 6. Run database migrations ────────────────────────────────────────────
+      # IMPORTANT: uses DB_DIRECT_* secrets (Supabase direct connection, port 5432)
+      # NOT the pooler secrets (DB_HOST / DB_PORT, port 6543 Transaction Mode).
+      #
+      # Two reasons the direct connection is required for one-off jobs:
+      #   1. PgBouncer Transaction Mode (port 6543) rejects DDL in transactions —
+      #      Django migrations use CREATE/ALTER TABLE inside BEGIN/COMMIT blocks.
+      #   2. The pooler username format is  postgres.<project-ref>  which is only
+      #      valid for PgBouncer.  The direct Postgres user is plain  postgres.
+      #      Using the pooler user on port 5432 causes an authentication failure.
+      #
+      # Required GitHub Secrets:
+      #   DB_DIRECT_HOST  — db.<project-ref>.supabase.co
+      #   DB_DIRECT_PORT  — 5432
+      #   DB_DIRECT_USER  — postgres
+      - name: Run migrations
+        run: |
+          gcloud run jobs delete migrate-job-${{ github.run_number }} \
+            --region "$REGION" --quiet 2>/dev/null || true
+          gcloud run jobs create migrate-job-${{ github.run_number }} \
+            --image "$IMAGE:${{ github.sha }}" \
+            --region "$REGION" \
+            --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
+            --set-env-vars "DEBUG=False" \
+            --set-env-vars "^|^ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
+            --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
+            --set-env-vars "DB_USER=${{ secrets.DB_DIRECT_USER }}" \
+            --set-env-vars "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" \
+            --set-env-vars "DB_HOST=${{ secrets.DB_DIRECT_HOST }}" \
+            --set-env-vars "DB_PORT=${{ secrets.DB_DIRECT_PORT }}" \
+            --set-env-vars "TD_CONNECTION_URL=${{ secrets.TD_CONNECTION_URL }}" \
+            --set-env-vars "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" \
+            --set-env-vars "SUPABASE_KEY=${{ secrets.SUPABASE_KEY }}" \
+            --set-env-vars "SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}" \
+            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=${{ secrets.SUPABASE_SERVICE_ROLE_SECRET }}" \
+            --set-env-vars "REDIS_URL=${{ secrets.REDIS_URL }}" \
+            --set-env-vars "CELERY_BROKER_URL=${{ secrets.CELERY_BROKER_URL }}" \
+            --set-env-vars "CELERY_RESULT_BACKEND=${{ secrets.CELERY_RESULT_BACKEND }}" \
+            --command "python" \
+            --args "manage.py,migrate,--noinput,--fake-initial" \
+            --max-retries 1 \
+            --task-timeout 300
+          gcloud run jobs execute migrate-job-${{ github.run_number }} \
+            --region "$REGION" \
+            --wait
+
+      # ── 7. Create superadmin (idempotent) ─────────────────────────────────────
+      # Uses direct DB connection — same reason as the migration job above.
+      - name: Create superadmin
+        run: |
+          gcloud run jobs delete superadmin-job-${{ github.run_number }} \
+            --region "$REGION" --quiet 2>/dev/null || true
+          gcloud run jobs create superadmin-job-${{ github.run_number }} \
+            --image "$IMAGE:${{ github.sha }}" \
+            --region "$REGION" \
+            --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
+            --set-env-vars "DEBUG=False" \
+            --set-env-vars "^|^ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
+            --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
+            --set-env-vars "DB_USER=${{ secrets.DB_DIRECT_USER }}" \
+            --set-env-vars "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" \
+            --set-env-vars "DB_HOST=${{ secrets.DB_DIRECT_HOST }}" \
+            --set-env-vars "DB_PORT=${{ secrets.DB_DIRECT_PORT }}" \
+            --set-env-vars "TD_CONNECTION_URL=${{ secrets.TD_CONNECTION_URL }}" \
+            --set-env-vars "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" \
+            --set-env-vars "SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}" \
+            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=${{ secrets.SUPABASE_SERVICE_ROLE_SECRET }}" \
+            --set-env-vars "REDIS_URL=${{ secrets.REDIS_URL }}" \
+            --set-env-vars "ADMIN_EMAIL=${{ secrets.ADMIN_EMAIL }}" \
+            --set-env-vars "ADMIN_PASSWORD=${{ secrets.ADMIN_PASSWORD }}" \
+            --set-env-vars "ADMIN_FIRSTNAME=${{ secrets.ADMIN_FIRSTNAME }}" \
+            --set-env-vars "ADMIN_LASTNAME=${{ secrets.ADMIN_LASTNAME }}" \
+            --command "python" \
+            --args "manage.py,create_superadmin" \
+            --max-retries 1 \
+            --task-timeout 120
+          gcloud run jobs execute superadmin-job-${{ github.run_number }} \
+            --region "$REGION" \
+            --wait
+
+      # ── 8. Deploy service to Cloud Run ────────────────────────────────────────
+      # SKIP_STARTUP_COMMANDS=true: migrate/create_superadmin already ran in steps
+      # 6-7 above.  collectstatic is baked into the image at build time (Dockerfile).
+      # Skipping startup commands eliminates 60-120s of cold-start latency on every
+      # Cloud Run container startup and avoids race conditions during rolling deployments.
+      - name: Deploy to Cloud Run
+        run: |
+          gcloud run deploy "$SERVICE" \
+            --image "$IMAGE:${{ github.sha }}" \
+            --region "$REGION" \
+            --platform managed \
+            --allow-unauthenticated \
+            --port 8000 \
+            --min-instances 0 \
+            --max-instances 10 \
+            --memory 1Gi \
+            --cpu 1 \
+            --timeout 300 \
+            --concurrency 80 \
+            --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
+            --set-env-vars "DEBUG=False" \
+            --set-env-vars "^|^ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
+            --set-env-vars "^|^CORS_ALLOWED_ORIGINS=${{ secrets.CORS_ALLOWED_ORIGINS }}" \
+            --set-env-vars "ENGINE=django.db.backends.postgresql_psycopg2" \
+            --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
+            --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
+            --set-env-vars "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" \
+            --set-env-vars "DB_HOST=${{ secrets.DB_HOST }}" \
+            --set-env-vars "DB_PORT=${{ secrets.DB_PORT }}" \
+            --set-env-vars "TD_CONNECTION_URL=${{ secrets.TD_CONNECTION_URL }}" \
+            --set-env-vars "POOL_CONNECTION_URL=${{ secrets.POOL_CONNECTION_URL }}" \
+            --set-env-vars "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" \
+            --set-env-vars "SUPABASE_KEY=${{ secrets.SUPABASE_KEY }}" \
+            --set-env-vars "SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}" \
+            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=${{ secrets.SUPABASE_SERVICE_ROLE_SECRET }}" \
+            --set-env-vars "SUPABASE_JWT_PUBLIC_KEY=${{ secrets.SUPABASE_JWT_PUBLIC_KEY }}" \
+            --set-env-vars "SUPABASE_BUCKET=${{ secrets.SUPABASE_BUCKET }}" \
+            --set-env-vars "SUPABASE_DOCUMENTS_BUCKET=${{ secrets.SUPABASE_DOCUMENTS_BUCKET }}" \
+            --set-env-vars "REDIS_URL=${{ secrets.REDIS_URL }}" \
+            --set-env-vars "CELERY_BROKER_URL=${{ secrets.CELERY_BROKER_URL }}" \
+            --set-env-vars "CELERY_RESULT_BACKEND=${{ secrets.CELERY_RESULT_BACKEND }}" \
+            --set-env-vars "UPSTASH_REDIS_REST_URL=${{ secrets.UPSTASH_REDIS_REST_URL }}" \
+            --set-env-vars "UPSTASH_REDIS_REST_TOKEN=${{ secrets.UPSTASH_REDIS_REST_TOKEN }}" \
+            --set-env-vars "UPSTASH_BROKER_REST_URL=${{ secrets.UPSTASH_BROKER_REST_URL }}" \
+            --set-env-vars "UPSTASH_BROKER_REST_TOKEN=${{ secrets.UPSTASH_BROKER_REST_TOKEN }}" \
+            --set-env-vars "UPSTASH_BACKEND_REST_URL=${{ secrets.UPSTASH_BACKEND_REST_URL }}" \
+            --set-env-vars "UPSTASH_BACKEND_REST_TOKEN=${{ secrets.UPSTASH_BACKEND_REST_TOKEN }}" \
+            --set-env-vars "EMAIL_HOST_PASSWORD=${{ secrets.EMAIL_HOST_PASSWORD }}" \
+            --set-env-vars "DEFAULT_FROM_EMAIL=${{ secrets.DEFAULT_FROM_EMAIL }}" \
+            --set-env-vars "ANTHROPIC_API_KEY=${{ secrets.ANTHROPIC_API_KEY }}" \
+            --set-env-vars "OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}" \
+            --set-env-vars "GOOGLE_API_KEY=${{ secrets.GOOGLE_API_KEY }}" \
+            --set-env-vars "GOOGLE_CSE_ID=${{ secrets.GOOGLE_CSE_ID }}" \
+            --set-env-vars "OPENROUTER_API_KEY1=${{ secrets.OPENROUTER_API_KEY1 }}" \
+            --set-env-vars "EMBEDDING_MODEL=${{ secrets.EMBEDDING_MODEL }}" \
+            --set-env-vars "RERANKER_MODEL=${{ secrets.RERANKER_MODEL }}" \
+            --set-env-vars "LLM_MODEL=${{ secrets.LLM_MODEL }}" \
+            --set-env-vars "ADMIN_EMAIL=${{ secrets.ADMIN_EMAIL }}" \
+            --set-env-vars "ADMIN_PASSWORD=${{ secrets.ADMIN_PASSWORD }}" \
+            --set-env-vars "ADMIN_FIRSTNAME=${{ secrets.ADMIN_FIRSTNAME }}" \
+            --set-env-vars "ADMIN_LASTNAME=${{ secrets.ADMIN_LASTNAME }}" \
+            --set-env-vars "FRONTEND_URL=${{ secrets.FRONTEND_URL }}" \
+            --set-env-vars "COOKIE_SECURE=True" \
+            --set-env-vars "COOKIE_SAMESITE=None" \
+            --set-env-vars "SKIP_STARTUP_COMMANDS=false"
+
+      # ── 9. Deploy Celery worker ───────────────────────────────────────────────
+      # min-instances=1: keeps at least one worker alive so in-flight Celery tasks
+      # are not killed when Cloud Run scales to zero.  Celery workers are long-running
+      # processes — scale-to-zero would terminate tasks mid-flight.
+      - name: Deploy Celery worker
+        run: |
+          gcloud run deploy "$SERVICE-worker" \
+            --image "$IMAGE:${{ github.sha }}" \
+            --args "worker" \
+            --region "$REGION" \
+            --platform managed \
+            --no-allow-unauthenticated \
+            --port 8000 \
+            --min-instances 1 \
+            --max-instances 3 \
+            --memory 1Gi \
+            --cpu 1 \
+            --timeout 3600 \
+            --concurrency 1 \
+            --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
+            --set-env-vars "DEBUG=False" \
+            --set-env-vars "^|^ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
+            --set-env-vars "ENGINE=django.db.backends.postgresql_psycopg2" \
+            --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
+            --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
+            --set-env-vars "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" \
+            --set-env-vars "DB_HOST=${{ secrets.DB_HOST }}" \
+            --set-env-vars "DB_PORT=${{ secrets.DB_PORT }}" \
+            --set-env-vars "TD_CONNECTION_URL=${{ secrets.TD_CONNECTION_URL }}" \
+            --set-env-vars "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" \
+            --set-env-vars "SUPABASE_KEY=${{ secrets.SUPABASE_KEY }}" \
+            --set-env-vars "SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}" \
+            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=${{ secrets.SUPABASE_SERVICE_ROLE_SECRET }}" \
+            --set-env-vars "SUPABASE_JWT_PUBLIC_KEY=${{ secrets.SUPABASE_JWT_PUBLIC_KEY }}" \
+            --set-env-vars "SUPABASE_BUCKET=${{ secrets.SUPABASE_BUCKET }}" \
+            --set-env-vars "SUPABASE_DOCUMENTS_BUCKET=${{ secrets.SUPABASE_DOCUMENTS_BUCKET }}" \
+            --set-env-vars "REDIS_URL=${{ secrets.REDIS_URL }}" \
+            --set-env-vars "CELERY_BROKER_URL=${{ secrets.CELERY_BROKER_URL }}" \
+            --set-env-vars "CELERY_RESULT_BACKEND=${{ secrets.CELERY_RESULT_BACKEND }}" \
+            --set-env-vars "UPSTASH_REDIS_REST_URL=${{ secrets.UPSTASH_REDIS_REST_URL }}" \
+            --set-env-vars "UPSTASH_REDIS_REST_TOKEN=${{ secrets.UPSTASH_REDIS_REST_TOKEN }}" \
+            --set-env-vars "UPSTASH_BROKER_REST_URL=${{ secrets.UPSTASH_BROKER_REST_URL }}" \
+            --set-env-vars "UPSTASH_BROKER_REST_TOKEN=${{ secrets.UPSTASH_BROKER_REST_TOKEN }}" \
+            --set-env-vars "UPSTASH_BACKEND_REST_URL=${{ secrets.UPSTASH_BACKEND_REST_URL }}" \
+            --set-env-vars "UPSTASH_BACKEND_REST_TOKEN=${{ secrets.UPSTASH_BACKEND_REST_TOKEN }}" \
+            --set-env-vars "ANTHROPIC_API_KEY=${{ secrets.ANTHROPIC_API_KEY }}" \
+            --set-env-vars "OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}" \
+            --set-env-vars "GOOGLE_API_KEY=${{ secrets.GOOGLE_API_KEY }}" \
+            --set-env-vars "GOOGLE_CSE_ID=${{ secrets.GOOGLE_CSE_ID }}" \
+            --set-env-vars "OPENROUTER_API_KEY1=${{ secrets.OPENROUTER_API_KEY1 }}" \
+            --set-env-vars "EMBEDDING_MODEL=${{ secrets.EMBEDDING_MODEL }}" \
+            --set-env-vars "RERANKER_MODEL=${{ secrets.RERANKER_MODEL }}" \
+            --set-env-vars "LLM_MODEL=${{ secrets.LLM_MODEL }}"
+
+      # ── 10. Deploy Celery Beat scheduler ─────────────────────────────────────
+      - name: Deploy Celery Beat scheduler
+        run: |
+          gcloud run deploy "$SERVICE-beat" \
+            --image "$IMAGE:${{ github.sha }}" \
+            --args "beat" \
+            --region "$REGION" \
+            --platform managed \
+            --no-allow-unauthenticated \
+            --port 8000 \
+            --min-instances 1 \
+            --max-instances 1 \
+            --memory 512Mi \
+            --cpu 1 \
+            --timeout 3600 \
+            --concurrency 1 \
+            --set-env-vars "DJANGO_SECRET_KEY=${{ secrets.DJANGO_SECRET_KEY }}" \
+            --set-env-vars "DEBUG=False" \
+            --set-env-vars "^|^ALLOWED_HOSTS=${{ secrets.ALLOWED_HOSTS }}" \
+            --set-env-vars "ENGINE=django.db.backends.postgresql_psycopg2" \
+            --set-env-vars "DB_NAME=${{ secrets.DB_NAME }}" \
+            --set-env-vars "DB_USER=${{ secrets.DB_USER }}" \
+            --set-env-vars "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" \
+            --set-env-vars "DB_HOST=${{ secrets.DB_HOST }}" \
+            --set-env-vars "DB_PORT=${{ secrets.DB_PORT }}" \
+            --set-env-vars "TD_CONNECTION_URL=${{ secrets.TD_CONNECTION_URL }}" \
+            --set-env-vars "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" \
+            --set-env-vars "SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}" \
+            --set-env-vars "SUPABASE_SERVICE_ROLE_SECRET=${{ secrets.SUPABASE_SERVICE_ROLE_SECRET }}" \
+            --set-env-vars "REDIS_URL=${{ secrets.REDIS_URL }}" \
+            --set-env-vars "CELERY_BROKER_URL=${{ secrets.CELERY_BROKER_URL }}" \
+            --set-env-vars "CELERY_RESULT_BACKEND=${{ secrets.CELERY_RESULT_BACKEND }}" \
+            --set-env-vars "UPSTASH_BROKER_REST_URL=${{ secrets.UPSTASH_BROKER_REST_URL }}" \
+            --set-env-vars "UPSTASH_BROKER_REST_TOKEN=${{ secrets.UPSTASH_BROKER_REST_TOKEN }}"
+
+      # ── 11. Output service URLs ───────────────────────────────────────────────
+      - name: Get service URLs
+        run: |
+          WEB=$(gcloud run services describe "$SERVICE" \
+            --region "$REGION" --format "value(status.url)")
+          WORKER=$(gcloud run services describe "$SERVICE-worker" \
+            --region "$REGION" --format "value(status.url)")
+          BEAT=$(gcloud run services describe "$SERVICE-beat" \
+            --region "$REGION" --format "value(status.url)")
+          echo "Web:    $WEB"
+          echo "Worker: $WORKER"
+          echo "Beat:   $BEAT"

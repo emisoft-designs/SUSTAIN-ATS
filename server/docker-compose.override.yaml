@@ -1,0 +1,89 @@
+# docker-compose.override.yaml — Development overrides
+#
+# Automatically merged by `docker compose up` — no extra flags needed.
+# DO NOT use in production.
+#
+# What this does:
+#   - Mounts your local source into the container so edits are live immediately
+#   - Preserves the container's .venv (anonymous volume shadows the bind mount)
+#   - Switches web to Daphne (ASGI) + watchmedo auto-reload instead of runserver
+#     → Full WebSocket support (ws/cv-processing/, ws/notifications/, etc.)
+#     → Auto-restarts on any .py file change, same DX as runserver
+#   - Celery picks up code changes on restart (shares Dockerfile.worker ML image)
+#   - DB_HOST/PORT/USER overridden to the Supabase direct connection (db.*.supabase.co:5432)
+#     instead of the session-mode pooler (aws-1-*.pooler.supabase.com).
+#
+#     Why direct in local Docker:
+#       • The pooler hostname requires external DNS which Docker bridges historically
+#         struggle with (even with dns: 8.8.8.8 added to the service).
+#       • Django's CONN_MAX_AGE=60 keeps connections alive; session-mode poolers
+#         have server-side idle timeouts that silently drop the pooler-side socket
+#         while Django still holds what looks like a live connection — next query fails.
+#       • Direct connections have none of these issues and support the full
+#         Postgres feature set (LISTEN/NOTIFY, COPY, prepared statements, etc.).
+#       • Production continues to use the pooler (defined in .env DB_HOST/DB_PORT).
+#
+#     Prerequisites:  .env must define DB_DIRECT_HOST, DB_DIRECT_PORT, DB_DIRECT_USER.
+#     These point to the Supabase direct endpoint (Project Settings → Database → Direct).
+#
+# Access in dev:
+#   http://localhost:8000/ → Django / Daphne (static files served by WhiteNoise)
+
+services:
+
+  web:
+    command: dev
+    volumes:
+      - .:/app
+      - /app/.venv         # preserve container's installed packages (not overwritten by bind-mount)
+      - /app/logs          # owned by django in the image — shadow bind-mount so the process can write
+      - /app/staticfiles   # owned by django in the image — shadow bind-mount for collectstatic
+    environment:
+      DEBUG: "True"
+      # Cookie flags for local dev (HTTP, same-origin localhost).
+      # Production uses COOKIE_SECURE=True + COOKIE_SAMESITE=None (set in deploy.yml).
+      # SameSite=None requires Secure=True — browsers reject it over plain HTTP,
+      # so we use Lax here which works fine when frontend and backend are both on localhost.
+      COOKIE_SECURE: "False"
+      COOKIE_SAMESITE: "Lax"
+      # Skip redundant startup commands (migrate/collectstatic run automatically in dev mode)
+      SKIP_STARTUP_COMMANDS: "False"
+      # Use local Redis service instead of Upstash (avoids DNS failures and db-index limits)
+      REDIS_URL: "redis://redis:6379"
+      # ── Direct DB connection (bypasses the Supabase session-mode pooler) ─────
+      # Overrides the pooler vars from .env for all services that inherit this file.
+      # Production (.env DB_HOST / DB_PORT / DB_USER) is unchanged.
+      DB_HOST: ${DB_DIRECT_HOST}
+      DB_PORT: ${DB_DIRECT_PORT:-5432}
+      DB_USER: ${DB_DIRECT_USER:-postgres}
+      # ── Pooler fallback — used by wait_for_db if direct is unreachable ──────
+      # DB_HOST / DB_PORT / DB_USER come from .env (pooler values).
+      # wait_for_db tries DB_HOST first; if it fails it patches settings live
+      # and retries on DB_FALLBACK_HOST so the whole process uses the pooler.
+      DB_FALLBACK_HOST: ${DB_HOST}
+      DB_FALLBACK_PORT: ${DB_PORT:-6543}
+      DB_FALLBACK_USER: ${DB_USER}
+
+  celery:
+    volumes:
+      - .:/app
+      - /app/.venv         # preserve container's installed packages
+      - /app/logs          # owned by django in the image — writable log directory
+    environment:
+      REDIS_URL: "redis://redis:6379"
+      DB_HOST: ${DB_DIRECT_HOST}
+      DB_PORT: ${DB_DIRECT_PORT:-5432}
+      DB_USER: ${DB_DIRECT_USER:-postgres}
+      DB_FALLBACK_HOST: ${DB_HOST}
+      DB_FALLBACK_PORT: ${DB_PORT:-6543}
+      DB_FALLBACK_USER: ${DB_USER}
+
+  celery-beat:
+    environment:
+      REDIS_URL: "redis://redis:6379"
+      DB_HOST: ${DB_DIRECT_HOST}
+      DB_PORT: ${DB_DIRECT_PORT:-5432}
+      DB_USER: ${DB_DIRECT_USER:-postgres}
+      DB_FALLBACK_HOST: ${DB_HOST}
+      DB_FALLBACK_PORT: ${DB_PORT:-6543}
+      DB_FALLBACK_USER: ${DB_USER}

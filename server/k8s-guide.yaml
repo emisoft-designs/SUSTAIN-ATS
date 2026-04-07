@@ -1,0 +1,498 @@
+# =============================================================================
+# KUBERNETES LOAD BALANCING GUIDE — Sustain ATS
+# Phase 2 — Read this AFTER your Docker Compose deployment is stable.
+# =============================================================================
+#
+# This file contains:
+#   1. Concept overview (what K8s does and why)
+#   2. All manifest files (copy each section into its own .yaml file)
+#   3. Step-by-step deployment commands
+#
+# Recommended tool: kubectl + a managed cluster (GKE, EKS, AKS, or DigitalOcean)
+# Local testing:     minikube or kind
+#
+# File layout to create:
+#   k8s/
+#   ├── namespace.yaml
+#   ├── configmap.yaml
+#   ├── secret.yaml            ← you fill this in
+#   ├── redis-deployment.yaml
+#   ├── web-deployment.yaml
+#   ├── worker-deployment.yaml
+#   ├── beat-deployment.yaml
+#   └── ingress.yaml
+# =============================================================================
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# CONCEPT: HOW KUBERNETES LOAD BALANCING WORKS FOR THIS APP
+# ─────────────────────────────────────────────────────────────────────────────
+#
+#  ┌─────────────────────────────────────────────────────────────────────────┐
+#  │                        INTERNET TRAFFIC                                 │
+#  └───────────────────────────┬─────────────────────────────────────────────┘
+#                              │
+#                              ▼
+#                    ┌──────────────────┐
+#                    │  Ingress (nginx) │  ← single entry point, SSL termination
+#                    └────────┬─────────┘
+#                             │
+#                    ┌────────▼─────────┐
+#                    │  Service (web)   │  ← ClusterIP, round-robin load balancer
+#                    └────────┬─────────┘
+#                             │  distributes across pods
+#              ┌──────────────┼──────────────┐
+#              ▼              ▼              ▼
+#         ┌─────────┐   ┌─────────┐   ┌─────────┐
+#         │ web pod │   │ web pod │   │ web pod │   ← replicas (scale freely)
+#         │(Daphne) │   │(Daphne) │   │(Daphne) │
+#         └─────────┘   └─────────┘   └─────────┘
+#
+#  Celery workers scale independently:
+#         ┌──────────┐  ┌──────────┐  ┌──────────┐
+#         │ worker   │  │ worker   │  │ worker   │   ← replicas (CPU-bound)
+#         └──────────┘  └──────────┘  └──────────┘
+#                  All pulling from Redis queue
+#
+# Key benefits:
+#   - Zero-downtime rolling deployments (K8s replaces pods one by one)
+#   - Auto-healing (crashed pod is restarted automatically)
+#   - Horizontal scaling (kubectl scale or HPA based on CPU/memory)
+#   - Resource limits prevent one pod starving others
+# =============================================================================
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# FILE: k8s/namespace.yaml
+# ─────────────────────────────────────────────────────────────────────────────
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ats
+  labels:
+    app: sustain-ats
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# FILE: k8s/configmap.yaml
+# Non-secret environment variables shared across all pods
+# ─────────────────────────────────────────────────────────────────────────────
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ats-config
+  namespace: ats
+data:
+  DEBUG: "False"
+  ALLOWED_HOSTS: "your-domain.com,api.your-domain.com"
+  CELERY_BROKER_URL: "redis://ats-redis:6379/0"
+  CELERY_RESULT_BACKEND: "redis://ats-redis:6379/1"
+  REDIS_URL: "redis://ats-redis:6379/2"
+  EMBEDDING_MODEL: "all-MiniLM-L6-v2"
+  LLM_MODEL: "gpt-4o-mini"
+  SKIP_MIGRATIONS: "false"
+  SKIP_COLLECTSTATIC: "false"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# FILE: k8s/secret.yaml
+# Fill in base64-encoded values: echo -n "your-value" | base64
+# ─────────────────────────────────────────────────────────────────────────────
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ats-secrets
+  namespace: ats
+type: Opaque
+data:
+  DJANGO_SECRET_KEY: <base64-encoded>
+  DB_NAME: <base64-encoded>
+  DB_USER: <base64-encoded>
+  DB_PASSWORD: <base64-encoded>
+  DB_HOST: <base64-encoded>
+  DB_PORT: <base64-encoded>
+  SUPABASE_URL: <base64-encoded>
+  SUPABASE_ANON_KEY: <base64-encoded>
+  SUPABASE_SERVICE_ROLE_KEY: <base64-encoded>
+  SUPABASE_JWT_SECRET: <base64-encoded>
+  ANTHROPIC_API_KEY: <base64-encoded>
+  OPENAI_API_KEY: <base64-encoded>
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# FILE: k8s/redis-deployment.yaml
+# ─────────────────────────────────────────────────────────────────────────────
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ats-redis
+  namespace: ats
+spec:
+  replicas: 1           # Redis is stateful — do not scale replicas without Redis Cluster
+  selector:
+    matchLabels:
+      app: ats-redis
+  template:
+    metadata:
+      labels:
+        app: ats-redis
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          ports:
+            - containerPort: 6379
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "250m"
+          volumeMounts:
+            - name: redis-data
+              mountPath: /data
+      volumes:
+        - name: redis-data
+          emptyDir: {}     # replace with PersistentVolumeClaim for durable storage
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ats-redis
+  namespace: ats
+spec:
+  selector:
+    app: ats-redis
+  ports:
+    - port: 6379
+      targetPort: 6379
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# FILE: k8s/web-deployment.yaml
+# Django/Daphne — THIS is what gets load balanced
+# ─────────────────────────────────────────────────────────────────────────────
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ats-web
+  namespace: ats
+  labels:
+    app: ats-web
+spec:
+  replicas: 3                      # ← change this to scale (or use HPA below)
+  selector:
+    matchLabels:
+      app: ats-web
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1                  # spin up 1 extra pod during deployment
+      maxUnavailable: 0            # never take a pod down before new one is ready
+  template:
+    metadata:
+      labels:
+        app: ats-web
+    spec:
+      containers:
+        - name: web
+          image: your-registry/sustain-ats:latest   # replace with your image
+          ports:
+            - containerPort: 8000
+          command: ["daphne", "-b", "0.0.0.0", "-p", "8000",
+                    "--proxy-headers", "config.asgi:application"]
+          envFrom:
+            - configMapRef:
+                name: ats-config
+            - secretRef:
+                name: ats-secrets
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "250m"
+            limits:
+              memory: "1Gi"
+              cpu: "1000m"
+          readinessProbe:
+            httpGet:
+              path: /api/v1/health/
+              port: 8000
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/v1/health/
+              port: 8000
+            initialDelaySeconds: 40
+            periodSeconds: 30
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ats-web
+  namespace: ats
+spec:
+  selector:
+    app: ats-web
+  ports:
+    - port: 8000
+      targetPort: 8000
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Horizontal Pod Autoscaler — scales web pods on CPU load automatically
+# ─────────────────────────────────────────────────────────────────────────────
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: ats-web-hpa
+  namespace: ats
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: ats-web
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70      # scale up when avg CPU > 70%
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# FILE: k8s/worker-deployment.yaml
+# ─────────────────────────────────────────────────────────────────────────────
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ats-worker
+  namespace: ats
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: ats-worker
+  template:
+    metadata:
+      labels:
+        app: ats-worker
+    spec:
+      containers:
+        - name: worker
+          image: your-registry/sustain-ats:latest
+          command:
+            - celery
+            - -A
+            - config.celery
+            - worker
+            - --loglevel=info
+            - --concurrency=4
+            - -Q
+            - default,emails,notifications,background_checks,embeddings
+          envFrom:
+            - configMapRef:
+                name: ats-config
+            - secretRef:
+                name: ats-secrets
+          env:
+            - name: SKIP_MIGRATIONS
+              value: "true"
+            - name: SKIP_COLLECTSTATIC
+              value: "true"
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "250m"
+            limits:
+              memory: "2Gi"
+              cpu: "2000m"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# FILE: k8s/beat-deployment.yaml
+# Only ever 1 replica — multiple beat instances would duplicate scheduled tasks
+# ─────────────────────────────────────────────────────────────────────────────
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ats-beat
+  namespace: ats
+spec:
+  replicas: 1                      # NEVER scale beat above 1
+  selector:
+    matchLabels:
+      app: ats-beat
+  template:
+    metadata:
+      labels:
+        app: ats-beat
+    spec:
+      containers:
+        - name: beat
+          image: your-registry/sustain-ats:latest
+          command:
+            - celery
+            - -A
+            - config.celery
+            - beat
+            - --loglevel=info
+            - --scheduler
+            - django_celery_beat.schedulers:DatabaseScheduler
+          envFrom:
+            - configMapRef:
+                name: ats-config
+            - secretRef:
+                name: ats-secrets
+          env:
+            - name: SKIP_MIGRATIONS
+              value: "true"
+            - name: SKIP_COLLECTSTATIC
+              value: "true"
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "250m"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# FILE: k8s/ingress.yaml
+# Requires: nginx ingress controller installed in cluster
+#   kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/cloud/deploy.yaml
+# ─────────────────────────────────────────────────────────────────────────────
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ats-ingress
+  namespace: ats
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "120"
+    # WebSocket support
+    nginx.ingress.kubernetes.io/proxy-http-version: "1.1"
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection "upgrade";
+    # SSL via cert-manager (install separately)
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - api.your-domain.com
+      secretName: ats-tls
+  rules:
+    - host: api.your-domain.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: ats-web
+                port:
+                  number: 8000
+
+
+# =============================================================================
+# STEP-BY-STEP KUBERNETES DEPLOYMENT COMMANDS
+# =============================================================================
+#
+# PREREQUISITES:
+#   - kubectl configured for your cluster
+#   - Docker image built and pushed to a registry
+#   - Ingress controller installed (see ingress.yaml annotation above)
+#
+# ── Step 1: Build and push your image ────────────────────────────────────────
+#
+#   docker build -t your-registry/sustain-ats:latest .
+#   docker push your-registry/sustain-ats:latest
+#
+#   # Tag with version for rollback capability:
+#   docker build -t your-registry/sustain-ats:v1.2.0 .
+#   docker push your-registry/sustain-ats:v1.2.0
+#
+# ── Step 2: Fill in your secrets ─────────────────────────────────────────────
+#
+#   echo -n "your-django-secret-key" | base64
+#   # Paste result into k8s/secret.yaml
+#   # Repeat for each secret value
+#
+# ── Step 3: Apply all manifests ──────────────────────────────────────────────
+#
+#   kubectl apply -f k8s/namespace.yaml
+#   kubectl apply -f k8s/configmap.yaml
+#   kubectl apply -f k8s/secret.yaml
+#   kubectl apply -f k8s/redis-deployment.yaml
+#   kubectl apply -f k8s/web-deployment.yaml
+#   kubectl apply -f k8s/worker-deployment.yaml
+#   kubectl apply -f k8s/beat-deployment.yaml
+#   kubectl apply -f k8s/ingress.yaml
+#
+#   # Or apply everything at once:
+#   kubectl apply -f k8s/
+#
+# ── Step 4: Verify pods are running ──────────────────────────────────────────
+#
+#   kubectl get pods -n ats
+#   kubectl get services -n ats
+#   kubectl get ingress -n ats
+#
+# ── Step 5: Check logs ───────────────────────────────────────────────────────
+#
+#   kubectl logs -n ats deployment/ats-web -f
+#   kubectl logs -n ats deployment/ats-worker -f
+#
+# ── Step 6: Scale manually ───────────────────────────────────────────────────
+#
+#   kubectl scale deployment/ats-web -n ats --replicas=5
+#   kubectl scale deployment/ats-worker -n ats --replicas=4
+#   # beat must stay at 1:
+#   kubectl scale deployment/ats-beat -n ats --replicas=1
+#
+# ── Step 7: Rolling update (zero downtime) ───────────────────────────────────
+#
+#   # Build and push new image
+#   docker build -t your-registry/sustain-ats:v1.2.1 .
+#   docker push your-registry/sustain-ats:v1.2.1
+#
+#   # Update image — K8s rolls pods one by one
+#   kubectl set image deployment/ats-web web=your-registry/sustain-ats:v1.2.1 -n ats
+#   kubectl set image deployment/ats-worker worker=your-registry/sustain-ats:v1.2.1 -n ats
+#
+#   # Watch the rollout:
+#   kubectl rollout status deployment/ats-web -n ats
+#
+# ── Step 8: Rollback if something goes wrong ─────────────────────────────────
+#
+#   kubectl rollout undo deployment/ats-web -n ats
+#
+# ── Step 9: Run a management command in the cluster ──────────────────────────
+#
+#   kubectl exec -n ats deployment/ats-web -- python manage.py createsuperuser
+#   kubectl exec -n ats deployment/ats-web -- python manage.py migrate
+#
+# ── Step 10: Watch HPA in action ─────────────────────────────────────────────
+#
+#   kubectl get hpa -n ats -w
+#   # Send load to your API and watch replicas increase automatically
+#
+# =============================================================================

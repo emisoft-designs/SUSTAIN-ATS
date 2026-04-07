@@ -1,0 +1,55 @@
+[project]
+name = "server"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "celery>=5.6.2",
+    "channels-redis>=4.3.0",
+    "channels[daphne]>=4.3.2",
+    "cryptography>=46.0.5",
+    "dj-database-url>=3.1.2",
+    "django>=6.0.2",
+    "django-cors-headers>=4.9.0",
+    "django-filter>=25.2",
+    "django-redis>=6.0.0",
+    "djangorestframework>=3.16.1",
+    "docx2txt>=0.9",
+    "drf-spectacular>=0.29.0",
+    "google-api-python-client>=2.193.0",
+    "google-auth-httplib2>=0.3.0",
+    "google-auth-oauthlib>=1.3.0",
+    "langchain>=1.2.10",
+    "langchain-community>=0.4.1",
+    "langchain-core>=1.2.12",
+    "langchain-google-community[drive]>=3.0.5",
+    "langchain-google-genai>=4.2.1",
+    "langgraph>=1.0.8",
+    "pgvector>=0.4.2",
+    "pillow>=12.1.1",
+    "psycopg2-binary>=2.9.11",
+    "pyjwt>=2.11.0",
+    "pypdf>=6.9.1",
+    "python-dotenv>=1.2.2",
+    "redis>=7.2.1",
+    "supabase>=2.28.0",
+    "whitenoise>=6.12.0",
+]
+
+[dependency-groups]
+# Installed by `uv sync --group dev` (or `uv sync` in dev — dev group is auto-included).
+# Never installed in production images (Dockerfiles use --no-dev).
+dev = [
+    "factory-boy>=3.3.3",
+    "faker",
+    "pytest>=9.0.2",
+    "pytest-django>=4.12.0",
+    "watchdog>=6.0.0",
+]
+# ML stack — only needed by the Celery worker that runs inference.
+# Installed in Dockerfile.worker; NOT in the lean web/beat image.
+# torch is installed separately via build arg to control CPU vs CUDA variant.
+ml = [
+    "sentence-transformers>=5.2.3",
+]

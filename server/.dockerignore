@@ -1,0 +1,87 @@
+# =============================================================================
+# .dockerignore — Keeps the Docker build context lean and secure
+# =============================================================================
+
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.eggs/
+wheels/
+*.egg
+
+# ── Virtual environments ──────────────────────────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
+
+# ── Secrets — NEVER copy into image ──────────────────────────────────────────
+.env
+.env.*
+!.env.example
+.env.delete
+*.pem
+*.key
+secrets/
+certs/
+
+# ── Version control ───────────────────────────────────────────────────────────
+.git/
+.gitignore
+.gitattributes
+
+# ── Test & coverage ───────────────────────────────────────────────────────────
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml
+.tox/
+tests/
+
+# ── IDEs ─────────────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ── OS ────────────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+
+# ── Logs (generated at runtime, not needed in image) ─────────────────────────
+logs/
+*.log
+
+# ── Static / media (generated at runtime or served via CDN) ──────────────────
+staticfiles/
+media/
+
+# ── Django local DB ───────────────────────────────────────────────────────────
+*.sqlite3
+
+# ── Docker files themselves ───────────────────────────────────────────────────
+docker-compose*.yml
+docker-compose*.yaml
+Dockerfile*
+docker/
+.dockerignore
+docker.sh
+
+# ── Documentation ─────────────────────────────────────────────────────────────
+*.md
+docs/
+
+# ── Type-checker caches ───────────────────────────────────────────────────────
+.mypy_cache/
+.pytype/
+
+# ── Misc ──────────────────────────────────────────────────────────────────────
+.delete/
+k8s-guide.yaml
+.github/
